@@ -37,8 +37,8 @@ npm run setup                     # creates meter, price, customer, subscription
 In a second terminal:
 
 ```bash
-stripe login                      # once (or add --api-key sk_test_... to the next command)
-npm run webhooks                  # stripe listen --events <the 5 events we handle> --forward-to localhost:3000/api/webhook
+# npm run webhooks uses the key from .env.local, so the CLI always listens to the same sandbox as the app
+npm run webhooks                  # stripe listen --api-key <your key> --events <the 5 events we handle> --forward-to localhost:3000/api/webhook
 # copy the whsec_... it prints into STRIPE_WEBHOOK_SECRET in .env.local
 ```
 

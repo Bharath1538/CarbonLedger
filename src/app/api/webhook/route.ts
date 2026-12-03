@@ -3,6 +3,7 @@ import { db, log } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import { PRICING } from "@/lib/cbam";
 import type { ImporterRow } from "@/lib/queries";
+import { grantCommitmentCredit } from "@/lib/billing";
 
 export const dynamic = "force-dynamic";
 
@@ -35,24 +36,9 @@ export async function POST(req: Request) {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
       summary = `Checkout paid: ${fmt(session.amount_total)}`;
-      const importer = importerByCustomer(session.customer);
-      if (session.metadata?.purpose === "commitment" && session.payment_status === "paid" && importer && !importer.credit_grant_id) {
-        // Turn the prepayment into a credit that metered usage draws down.
-        const grant = await stripe().billing.creditGrants.create(
-          {
-            customer: importer.stripe_customer_id,
-            name: "Annual commitment 2026",
-            category: "paid",
-            amount: { type: "monetary", monetary: { currency: PRICING.currency, value: PRICING.commitmentCents } },
-            applicability_config: { scope: { price_type: "metered" } },
-            metadata: { checkout_session: session.id },
-          },
-          { idempotencyKey: `grant_${session.id}` },
-        );
-        d.prepare("UPDATE importers SET commitment_paid = 1, credit_grant_id = ? WHERE id = ?").run(grant.id, importer.id);
-        summary += ` → credit grant ${grant.id} (${fmt(PRICING.commitmentCents)})`;
-        log("stripe", `Commitment paid; ${fmt(PRICING.commitmentCents)} credit granted`);
-      }
+      // Turn the prepayment into a credit that metered usage draws down.
+      const grantId = await grantCommitmentCredit(session);
+      if (grantId) summary += ` → credit grant ${grantId} (${fmt(PRICING.commitmentCents)})`;
       break;
     }
     case "billing.credit_grant.created": {

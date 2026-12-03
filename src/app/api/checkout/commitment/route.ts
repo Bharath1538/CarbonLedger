@@ -31,7 +31,7 @@ export async function POST() {
     ],
     payment_intent_data: { description: "CBAM emissions data service - annual commitment (export of services)" },
     metadata: { purpose: "commitment", importer_id: String(importer.id) },
-    success_url: `${appUrl}/importer?checkout=success`,
+    success_url: `${appUrl}/importer?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${appUrl}/importer?checkout=cancelled`,
   });
   log("importer", "Opened Stripe Checkout for the EUR 5,000 commitment");

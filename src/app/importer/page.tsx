@@ -23,8 +23,14 @@ export default function ImporterPage() {
   }, []);
 
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get("checkout");
-    if (q === "success") setBanner("Payment received. The credit appears once Stripe's webhook arrives (watch the panel on the right).");
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("checkout");
+    if (q === "success") {
+      setBanner("Payment received. The credit appears once Stripe's webhook arrives (watch the panel on the right).");
+      // Safety net: if the webhook hasn't granted the credit after a few seconds, confirm with Stripe directly.
+      const sessionId = params.get("session_id") ?? undefined;
+      setTimeout(() => { postJson("/api/checkout/reconcile", { session_id: sessionId }).catch(() => {}); }, 6000);
+    }
     if (q === "cancelled") setBanner("Checkout cancelled. Nothing was charged.");
     loadPreview();
   }, [loadPreview]);
