@@ -1,36 +1,94 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CarbonLedger
 
-## Getting Started
+Verifier-ready CBAM emissions data for Indian steel exporters. **EU importers pay per verified tonne**, billed with Stripe.
 
-First, run the development server:
+Built for the Stripe "Make it Count" hackathon (Track 1: usage-based billing). Stripe sandbox only.
+
+## The problem
+Since 1 Jan 2026 the EU charges a carbon price (CBAM) on imported steel, aluminium, cement, fertilisers, hydrogen and electricity. If the foreign mill can't prove its real emissions, the EU importer must use the EU's **default value plus a mark-up**. For Indian hot-rolled steel (CN 7208) that comes to about **€254 per tonne** in 2026, and it rises every year.
+
+Real data only counts once an **EU-accredited verifier** has checked it. CarbonLedger turns a mill's bills and production logs into a per-product emissions figure with an evidence trail the verifier can check, then bills the importer only for tonnes the verifier approved.
+
+## The trust rule
+**No verifier sign-off → no meter event → no charge.**
+The only code path that creates a Stripe meter event is `POST /api/shipments/:id/verify`. It refuses to run if any required document is missing, and it uses an idempotent `identifier`, so a retry never bills twice.
+
+## Stripe products used
+| Product | Use |
+|---|---|
+| **Billing Meter** `tonnes_verified` (sum) | One event per verified shipment |
+| **Metered, graduated tiered Price** | €0.60/t up to 5,000 t, then €0.40/t |
+| **Subscription** (`send_invoice`, net 30) | Bills the German importer monthly |
+| **Checkout** | €5,000 annual commitment paid by card |
+| **Billing Credit Grant** | Created from the Checkout payment in the webhook; drawn down by metered usage |
+| **Invoice preview + credit balance summary** | Shows the importer what is due and what credit remains |
+| **Webhooks** | `checkout.session.completed` creates the credit grant; `invoice.paid` unlocks the CBAM report |
+
+## Run it locally
+Requirements: Node 20+, the [Stripe CLI](https://github.com/stripe/stripe-cli/releases/latest), a Stripe **sandbox** account.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local        # Windows: copy .env.example .env.local
+# put your sk_test_... key in .env.local
+npm run setup                     # creates meter, price, customer, subscription + demo data
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+In a second terminal:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+stripe login                      # once (or add --api-key sk_test_... to the next command)
+npm run webhooks                  # = stripe listen --forward-to localhost:3000/api/webhook
+# copy the whsec_... it prints into STRIPE_WEBHOOK_SECRET in .env.local
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Then:
 
-## Learn More
+```bash
+npm run dev                       # http://localhost:3000
+```
 
-To learn more about Next.js, take a look at the following resources:
+Start the demo over at any time with `npm run setup -- --reset`. This creates a fresh importer and subscription in Stripe.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Demo script (3 minutes)
+1. **Overview:** €254/t on default values versus this mill's verified 1.95 t CO₂e/t.
+2. **Mill:** November has all 4 documents; October is missing its gas invoice. Optionally add December with uploads and watch the hash appear.
+3. **Verifier:**
+   - **KS-2202** (October): Approve is blocked because a document is missing, so reject it with a reason. Nothing is billed.
+   - **KS-2201** (November): approve it. A meter event for 1,000 t goes to Stripe.
+4. **Importer:**
+   - Pay €5,000 with test card `4242 4242 4242 4242`. Watch `checkout.session.completed` and the credit grant arrive in the webhook panel.
+   - The invoice preview shows 1,000 t × €0.60 = €600, covered by credit.
+   - **Close billing period now (demo):** the invoice is finalised, `invoice.paid` arrives and the CBAM report unlocks.
+5. **Pitch:** €0.60 per tonne for about €208 per tonne saved.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## How the numbers are calculated
+- `src/lib/cbam.ts` holds every constant, with its source.
+- **Default value:** India CN 7208, route BF/BOF, is **4.28** t CO₂e/t (EU default values, Reg. 2025/2621 as corrected by 2026/1740).
+- **Mark-up:** +10% / +20% / +30% in 2026 / 2027 / 2028.
+- **Benchmark:** 1.37 (Column B, Reg. 2025/2620).
+- **CBAM factor:** 97.5% / 95% / 90%. Certificate price €75.36 (Q1 2026).
+- **Steel counts direct emissions only** (Annex II of the CBAM Regulation). Electricity is not counted.
+- **Cost with default values** = (default × (1 + mark-up) − CBAM factor × benchmark) × price. This is the formula in EU Guidance No. 4.
+- **Simplifications** (be upfront about these in the pitch):
+  - Emission factors are IPCC 2006 defaults, and the calculation multiplies each source stream by its factor. Real CBAM steel monitoring uses a mass balance under the EU Monitoring Regulation.
+  - The "verified cost" reuses the Column B benchmark. With actual data the EU uses process-step benchmarks.
+  - Real verification is done yearly for each installation. The demo signs off per shipment.
+- Company names are fictional, and the demo documents are labelled as such.
 
-## Deploy on Vercel
+## Sources
+- EU default values spreadsheet: https://taxation-customs.ec.europa.eu/document/download/1c05d211-80cb-4aaa-8ef0-e08005a95d7e_en?filename=DV%20correcting%20act_final%20update_06.08.xlsx
+- EU CBAM benchmarks spreadsheet: https://taxation-customs.ec.europa.eu/document/download/9877523c-2a02-4926-a211-aefae7cf6d0d_en?filename=CBAM%20Benchmarks_20260206.xlsx
+- Guidance No. 4 (free allocation adjustment, CBAM factor, mark-up example): https://taxation-customs.ec.europa.eu/document/download/3aa2c730-4f1b-4524-8f71-d9cfe4880ac7_en?filename=Guidance%20No.%204%20-%20CBAM%20calculation%20of%20the%20free%20allocation%20adjustment%20to%20the%20number%20of%20CBAM%20certificates%20to%20be%20surrendered.pdf
+- Guidance No. 1 (roles, data flow, verification): https://taxation-customs.ec.europa.eu/system/files/2026-08/Guidance%20No.%201%20-%20Introduction%20to%20CBAM%20concepts.pdf
+- Guidance No. 2 (non-EU operators): https://taxation-customs.ec.europa.eu/document/download/91e1056c-4524-4705-aaa7-e25c1439a87a_en?filename=Guidance%20No.%202%20-%20Quick%20guide%20for%20non-EU%20operators%20on%20CBAM%20implementation.pdf
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Project layout
+```
+scripts/setup.ts            Stripe objects + demo seed (npm run setup)
+src/lib/cbam.ts             calculator and sourced constants
+src/lib/db.ts               SQLite schema (data/carbonledger.db, gitignored)
+src/app/api/...             activity, shipments, verify/reject, checkout, webhook, invoice preview, close-month
+src/app/{mill,verifier,importer}/page.tsx   the three role screens
+src/components/EventsPanel.tsx              live webhook + activity log
+```
