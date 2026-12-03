@@ -131,8 +131,10 @@ function seedDemoData(importer: { customerId: string; subscriptionId: string }) 
 
 async function main() {
   if (RESET) {
-    fs.rmSync(DATA_DIR, { recursive: true, force: true });
-    console.log("Reset: local database and uploads removed.");
+    // Clear demo rows in place (works while the app is running), keep meter/price settings.
+    db().exec("DELETE FROM shipments; DELETE FROM evidence; DELETE FROM activity; DELETE FROM mills; DELETE FROM importers; DELETE FROM webhook_events; DELETE FROM app_log;");
+    for (const f of fs.readdirSync(UPLOAD_DIR)) fs.rmSync(path.join(UPLOAD_DIR, f), { force: true });
+    console.log(`Reset: demo data and uploads in ${DATA_DIR} cleared. A new importer + subscription will be created in Stripe.`);
   }
   const meterId = getSetting("meter_id") ?? (await ensureMeter());
   setSetting("meter_id", meterId);
