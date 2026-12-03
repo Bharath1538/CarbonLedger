@@ -9,7 +9,7 @@
     "lint": "eslint",
     "setup": "node --env-file=.env.local --import tsx scripts/setup.ts",
     "typecheck": "tsc --noEmit",
-    "webhooks": "stripe listen --forward-to localhost:3000/api/webhook"
+    "webhooks": "stripe listen --events checkout.session.completed,billing.credit_grant.created,invoice.finalized,invoice.paid,invoice.payment_succeeded --forward-to localhost:3000/api/webhook"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",
