@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { postJson } from "@/components/useAppState";
 
-type Source = "upload" | "odoo" | "tally";
+type Source = "upload" | "odoo" | "tally" | "sap";
+const ERP_NAME: Record<Source, string> = { upload: "file upload", odoo: "Odoo", tally: "Tally", sap: "SAP" };
 interface Connection {
   source: Source;
   connectedAt: string | null;
@@ -11,14 +12,16 @@ interface Connection {
   lastSyncAt: string | null;
   odoo: { url: string; database: string; keyHint: string } | null;
   tally: { url: string; company: string; items: string } | null;
+  sap: { url: string; plant: string; items: string; authType: "user" | "apikey"; user: string; secretHint: string } | null;
   exampleTallyItems: string;
+  exampleSapItems: string;
 }
 
-const OPTIONS: { id: Source | "sap"; title: string; text: string; disabled?: boolean }[] = [
+const OPTIONS: { id: Source; title: string; text: string; disabled?: boolean }[] = [
   { id: "upload", title: "Upload files", text: "Export the five month-end files yourself (CSV, Excel or PDF certificates)." },
   { id: "odoo", title: "Odoo", text: "Connect your Odoo (19 or later) with an API key you create in Odoo." },
   { id: "tally", title: "Tally", text: "Read from TallyPrime on your network (HTTP server, port 9000)." },
-  { id: "sap", title: "SAP", text: "Not available yet. Use file upload for now.", disabled: true },
+  { id: "sap", title: "SAP S/4HANA", text: "Read through SAP's standard APIs with a communication user (Cloud or on-premise)." },
 ];
 
 function previousMonth() {
@@ -31,7 +34,7 @@ function previousMonth() {
 export default function DataSource({ onSource, onImported }: { onSource: (s: Source) => void; onImported: (month: string) => void }) {
   const [conn, setConn] = useState<Connection | null>(null);
   const [choice, setChoice] = useState<Source>("upload");
-  const [form, setForm] = useState({ url: "", database: "", apiKey: "", company: "", items: "" });
+  const [form, setForm] = useState({ url: "", database: "", apiKey: "", company: "", items: "", plant: "", authType: "user" as "user" | "apikey", user: "", secret: "" });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [month, setMonth] = useState(previousMonth());
@@ -43,11 +46,15 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
     setChoice(c.source);
     onSource(c.source);
     setForm({
-      url: c.odoo?.url ?? c.tally?.url ?? "",
+      url: c.odoo?.url ?? c.tally?.url ?? c.sap?.url ?? "",
       database: c.odoo?.database ?? "",
       apiKey: "",
       company: c.tally?.company ?? "",
-      items: c.tally?.items ?? c.exampleTallyItems,
+      items: c.tally?.items ?? c.sap?.items ?? (c.source === "sap" ? c.exampleSapItems : c.exampleTallyItems),
+      plant: c.sap?.plant ?? "",
+      authType: c.sap?.authType ?? "user",
+      user: c.sap?.user ?? "",
+      secret: "",
     });
   }, [onSource]);
 
@@ -58,7 +65,12 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
   function choose(s: Source) {
     setChoice(s);
     setMsg(null);
-    if (s === "tally" && !form.url) setForm((f) => ({ ...f, url: "http://localhost:9000" }));
+    // Each ERP has its own address and item list: start from the saved one or the example.
+    setForm((f) => ({
+      ...f,
+      url: s === conn?.source ? (conn.odoo?.url ?? conn.tally?.url ?? conn.sap?.url ?? "") : s === "tally" ? "http://localhost:9000" : "",
+      items: s === "sap" ? (conn?.sap?.items ?? conn?.exampleSapItems ?? "") : (conn?.tally?.items ?? conn?.exampleTallyItems ?? ""),
+    }));
   }
 
   async function connect(e: React.FormEvent) {
@@ -67,6 +79,7 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
     try {
       const body = choice === "upload" ? { source: choice }
         : choice === "odoo" ? { source: choice, url: form.url, database: form.database, apiKey: form.apiKey }
+        : choice === "sap" ? { source: choice, url: form.url, plant: form.plant, items: form.items, authType: form.authType, user: form.user, secret: form.secret }
         : { source: choice, url: form.url, company: form.company, items: form.items };
       const res = await postJson("/api/connection", body);
       apply(res.connection);
@@ -99,7 +112,7 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
     }
   }
 
-  const erpName = conn?.source === "odoo" ? "Odoo" : "Tally";
+  const erpName = ERP_NAME[conn?.source ?? "upload"];
   const connected = conn && conn.source !== "upload" && conn.source === choice;
   const keyPage = /^https?:\/\/\S+/.test(form.url) ? `${form.url.replace(/\/+$/, "")}/odoo/action-base.action_res_users_my?debug=1` : null;
 
@@ -154,6 +167,43 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
                 : <span className="text-sm text-muted">Enter the Odoo address to open it.</span>}
               <button className="btn" disabled={busy}>{busy ? "Testing…" : connected ? "Test and save again" : "Connect Odoo"}</button>
             </div>
+          </>
+        ) : choice === "sap" ? (
+          <>
+            <ol className="list-decimal pl-5 text-sm text-ink-2">
+              <li>Your SAP team creates a <b>communication user</b> and a <b>communication arrangement</b> that exposes the standard APIs
+                <code> API_MATERIAL_DOCUMENT_SRV</code>, <code>API_PHYSICAL_INVENTORY_DOC_SRV</code> and (for supplier names) <code>API_BUSINESS_PARTNER</code>. Read access is enough.</li>
+              <li>Enter the API address, your plant, and the user. We test it before saving; the password never leaves our server.</li>
+              <li>Tell us which SAP material number is which material (one per line: <code>material number = CODE</code>).</li>
+            </ol>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="flex flex-col gap-1 sm:col-span-2"><span className="label">SAP API address</span>
+                <input id="sap-url" className="input" placeholder="https://my000000-api.s4hana.cloud.sap/sap/opu/odata/sap" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
+              </label>
+              <label className="flex flex-col gap-1"><span className="label">Plant</span>
+                <input id="sap-plant" className="input" placeholder="1710" value={form.plant} onChange={(e) => setForm({ ...form, plant: e.target.value })} />
+              </label>
+              <label className="flex flex-col gap-1"><span className="label">Sign-in</span>
+                <select id="sap-auth" className="input" value={form.authType} onChange={(e) => setForm({ ...form, authType: e.target.value as "user" | "apikey", secret: "" })}>
+                  <option value="user">Communication user</option>
+                  <option value="apikey">API key (SAP API sandbox)</option>
+                </select>
+              </label>
+              {form.authType === "user" ? (
+                <label className="flex flex-col gap-1"><span className="label">User</span>
+                  <input id="sap-user" className="input" autoComplete="off" value={form.user} onChange={(e) => setForm({ ...form, user: e.target.value })} />
+                </label>
+              ) : null}
+              <label className="flex flex-col gap-1"><span className="label">{form.authType === "user" ? "Password" : "API key"}</span>
+                <input id="sap-secret" type="password" autoComplete="off" className="input"
+                  placeholder={conn?.sap && conn.sap.authType === form.authType ? `Saved (${conn.sap.secretHint}); leave empty to keep` : ""}
+                  value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
+              </label>
+            </div>
+            <label className="flex flex-col gap-1"><span className="label">SAP material numbers → material codes</span>
+              <textarea id="sap-items" className="input min-h-40 font-mono text-xs" value={form.items} onChange={(e) => setForm({ ...form, items: e.target.value })} />
+            </label>
+            <div><button className="btn" disabled={busy}>{busy ? "Testing…" : connected ? "Test and save again" : "Connect SAP"}</button></div>
           </>
         ) : choice === "tally" ? (
           <>

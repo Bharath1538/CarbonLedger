@@ -1,0 +1,152 @@
+// SAP S/4HANA connector: reads one month from the standard OData v2 APIs.
+//   API_MATERIAL_DOCUMENT_SRV       goods movements (header + items)
+//   API_PHYSICAL_INVENTORY_DOC_SRV  stockyard counts (physical inventory)
+//   API_BUSINESS_PARTNER            supplier names (optional: falls back to supplier numbers)
+// Real S/4HANA: a communication user (basic auth). SAP API sandbox (api.sap.com): an API key.
+// Movement types used: 101 + supplier = goods receipt, 101 + production order = production receipt,
+// 601 = delivery (coal tar sold). Cancelled postings (original and reversal) are dropped.
+import { addProduction, monthRange, normUom, STOCKED, type ErpExtract, type ErpProductionDay } from "./common";
+
+export interface SapConfig {
+  /** Up to .../sap/opu/odata/sap, e.g. https://my000000-api.s4hana.cloud.sap/sap/opu/odata/sap */
+  url: string;
+  auth: { apiKey: string } | { user: string; password: string };
+  /** Only this plant's movements (empty = all plants). */
+  plant: string;
+  /** SAP material number -> our material code. */
+  items: Record<string, string>;
+}
+
+/** Example mapping (the demo mill's SAP material numbers), shown pre-filled in the SAP setup form. */
+export const EXAMPLE_SAP_ITEMS: Record<string, string> = {
+  "100000101": "COKCOAL", "100000102": "PCICOAL", "100000103": "COKEPUR", "100000104": "LIMEST", "100000105": "DOLO",
+  "100000106": "SCRAP", "100000107": "IRONORE", "100000108": "NATGAS",
+  "200000001": "HOTMETAL", "200000002": "CRUDE", "200000003": "HRC", "200000004": "TAR",
+};
+
+type Row = Record<string, unknown>;
+const PAGE = 500;
+
+function headers(cfg: SapConfig): Record<string, string> {
+  const h: Record<string, string> = { Accept: "application/json" };
+  if ("apiKey" in cfg.auth) h.APIKey = cfg.auth.apiKey;
+  else h.Authorization = `Basic ${Buffer.from(`${cfg.auth.user}:${cfg.auth.password}`).toString("base64")}`;
+  return h;
+}
+
+async function getAll(cfg: SapConfig, path: string, params: Record<string, string>, limit = Infinity): Promise<Row[]> {
+  const out: Row[] = [];
+  const page = Math.min(PAGE, limit);
+  for (let skip = 0; ; skip += page) {
+    const q = new URLSearchParams({ ...params, $format: "json", $top: String(page), $skip: String(skip) });
+    const url = `${cfg.url}/${path}?${q}`;
+    const res = await fetch(url, { headers: headers(cfg) }).catch(() => { throw new Error(`Cannot reach SAP at ${cfg.url}`); });
+    if (res.status === 401 || res.status === 403) throw new Error("SAP refused the login (check the communication user or API key and its authorisations)");
+    if (res.status === 404) throw new Error(`No ${path.split("/")[0]} at ${cfg.url}. Is the API activated (communication arrangement)?`);
+    if (!res.ok) throw new Error(`SAP ${path.split("/")[0]}: HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`.trim());
+    const rows = ((await res.json()) as { d?: { results?: Row[] } }).d?.results ?? [];
+    out.push(...rows);
+    if (rows.length < page || out.length >= limit) return out;
+  }
+}
+
+const str = (v: unknown) => (v == null ? "" : String(v).trim());
+/** OData v2 "/Date(1474416000000)/" -> "2016-09-21". */
+export function sapDate(v: unknown): string {
+  const ms = /\/Date\((-?\d+)/.exec(str(v))?.[1];
+  return ms ? new Date(Number(ms)).toISOString().slice(0, 10) : "";
+}
+const odataDate = (d: string) => `datetime'${d}T00:00:00'`;
+const unitOf = (r: Row, iso: string, sap: string) => normUom(str(r[iso]) || str(r[sap]));
+const tonnes = (qty: number, uom: string) => (uom === "KG" ? qty / 1000 : qty);
+
+export async function pingSap(cfg: SapConfig): Promise<number> {
+  const rows = await getAll(cfg, "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader", { $select: "MaterialDocument" }, 1);
+  await getAll(cfg, "API_PHYSICAL_INVENTORY_DOC_SRV/A_PhysInventoryDocItem", { $select: "PhysicalInventoryDocument" }, 1).catch((err: Error) => {
+    throw new Error(`Goods movements are readable, but physical inventory is not: ${err.message}`);
+  });
+  return rows.length;
+}
+
+/** Supplier number -> name. Returns what it can; a user without access to business partners keeps the numbers. */
+async function supplierNames(cfg: SapConfig, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 20) {
+    const filter = ids.slice(i, i + 20).map((id) => `Supplier eq '${id.replace(/'/g, "''")}'`).join(" or ");
+    const rows = await getAll(cfg, "API_BUSINESS_PARTNER/A_Supplier", { $filter: filter, $select: "Supplier,SupplierName" }).catch(() => [] as Row[]);
+    for (const r of rows) if (str(r.SupplierName)) out.set(str(r.Supplier), str(r.SupplierName));
+  }
+  return out;
+}
+
+/** Stock counted on one date, per material, in tonnes. Only valid count lines: counted, not deleted,
+ *  not replaced by a recount. Several batches / storage locations of one material add up. */
+export function countedOn(counts: Row[], cfg: Pick<SapConfig, "plant" | "items">, date: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const c of counts) {
+    if (cfg.plant && str(c.Plant) !== cfg.plant) continue;
+    if (c.PhysicalInventoryItemIsCounted !== true || c.PhysInvtryItemIsDeleted === true || c.PhysInvtryItemIsRecounted === true) continue;
+    if (sapDate(c.PhysicalInventoryLastCountDate) !== date) continue;
+    const material = cfg.items[str(c.Material)];
+    if (!material) continue;
+    out.set(material, (out.get(material) ?? 0) + tonnes(Number(str(c.Quantity)), normUom(str(c.MaterialBaseUnit))));
+  }
+  return out;
+}
+
+export async function fetchSapMonth(cfg: SapConfig, month: string): Promise<ErpExtract> {
+  const { start, end, prevEnd } = monthRange(month);
+  const docs = await getAll(cfg, "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader", {
+    $filter: `PostingDate ge ${odataDate(start)} and PostingDate le ${odataDate(end)}`,
+    $expand: "to_MaterialDocumentItem",
+  });
+  const counts = await getAll(cfg, "API_PHYSICAL_INVENTORY_DOC_SRV/A_PhysInventoryDocItem", {
+    $filter: `PhysicalInventoryLastCountDate eq ${odataDate(prevEnd)} or PhysicalInventoryLastCountDate eq ${odataDate(end)}`,
+  });
+
+  const skipped: string[] = [];
+  const receipts: ErpExtract["receipts"] = [];
+  const days = new Map<string, ErpProductionDay>();
+  const FIELD = { HOTMETAL: "hot_metal_t", CRUDE: "crude_steel_t", HRC: "hrc_t" } as const;
+  const plantOk = (r: Row) => !cfg.plant || str(r.Plant) === cfg.plant;
+
+  for (const h of docs) {
+    const date = sapDate(h.PostingDate);
+    const ticket = str(h.ReferenceDocument); // weighbridge ticket / delivery note number keyed in MIGO
+    const items = ((h.to_MaterialDocumentItem as { results?: Row[] } | undefined)?.results ?? []);
+    for (const i of items) {
+      if (!plantOk(i)) continue;
+      // A cancelled posting and its reversal cancel out: drop both.
+      if (i.GoodsMovementIsCancelled === true || str(i.ReversedMaterialDocument)) continue;
+      const mvt = str(i.GoodsMovementType);
+      const isReceipt = mvt === "101" && !str(i.ManufacturingOrder) && Boolean(str(i.Supplier));
+      const isOutput = mvt === "101" && Boolean(str(i.ManufacturingOrder));
+      if (!isReceipt && !isOutput && mvt !== "601") continue; // consumption, transfers etc. are not needed
+      const no = `${str(i.MaterialDocument)}/${str(i.MaterialDocumentItem)}`;
+      const material = cfg.items[str(i.Material)];
+      if (!material) { skipped.push(`${no} (${mvt}): material ${str(i.Material)}`); continue; }
+      const uom = unitOf(i, "EntryUnitISOCode", "EntryUnit");
+      const qty = Number(str(i.QuantityInEntryUnit));
+      if (isReceipt) {
+        receipts.push({
+          gr_no: no, date, material, desc: str(i.MaterialDocumentItemText) || str(i.Material), vendor: str(i.Supplier),
+          // Not weighed = no weighbridge ticket on the receipt (gas is metered), same rule as Odoo and Tally.
+          qty: qty > 0 && (uom === "NM3" || Boolean(ticket)) ? qty : null,
+          uom, lot: str(i.Batch), ticket: ticket || "-", remark: str(h.MaterialDocumentHeaderText),
+        });
+      } else if (isOutput && material in FIELD) {
+        addProduction(days, date, FIELD[material as keyof typeof FIELD], tonnes(qty, uom));
+      } else if (mvt === "601" && material === "TAR") {
+        addProduction(days, date, "tar_sold_t", tonnes(qty, uom));
+      }
+    }
+  }
+
+  const names = await supplierNames(cfg, [...new Set(receipts.map((r) => r.vendor))]);
+  for (const r of receipts) r.vendor = names.get(r.vendor) ?? r.vendor;
+  const opening = countedOn(counts, cfg, prevEnd);
+  const closing = countedOn(counts, cfg, end);
+  const stocks = STOCKED.filter((c) => opening.has(c) && closing.has(c))
+    .map((c) => ({ material: c, opening_t: Math.round(opening.get(c)! * 1000) / 1000, closing_t: Math.round(closing.get(c)! * 1000) / 1000 }));
+  return { source: "SAP", receipts, stocks, production: [...days.values()], skipped };
+}

@@ -30,7 +30,7 @@ export const EXAMPLE_TALLY_ITEMS: Record<string, string> = {
 };
 export const itemMapText = (items: Record<string, string>) => Object.entries(items).map(([n, c]) => `${n} = ${c}`).join("\n");
 
-/** "Tally item name = CODE", one per line -> map. Throws a readable error on the first bad line. */
+/** "ERP item name or material number = CODE", one per line -> map (Tally, SAP). Throws a readable error on the first bad line. */
 export function parseItemMap(text: string): Record<string, string> {
   const items: Record<string, string> = {};
   text.split(/\r?\n/).forEach((line, i) => {
@@ -38,7 +38,7 @@ export function parseItemMap(text: string): Record<string, string> {
     const at = line.lastIndexOf("=");
     const name = line.slice(0, at).trim();
     const code = line.slice(at + 1).trim().toUpperCase();
-    if (at < 0 || !name) throw new Error(`Item mapping line ${i + 1}: write it as "Tally item name = CODE"`);
+    if (at < 0 || !name) throw new Error(`Item mapping line ${i + 1}: write it as "name = CODE"`);
     if (!TALLY_CODES.includes(code)) throw new Error(`Item mapping line ${i + 1}: "${code}" is not one of ${TALLY_CODES.join(", ")}`);
     items[name] = code;
   });

@@ -7,6 +7,7 @@ import { generatePack } from "../../src/lib/datapack/generate";
 import { parseCsv } from "../../src/lib/datapack/csv";
 import { monthRange } from "../../src/lib/connectors/common";
 import { EXAMPLE_TALLY_ITEMS } from "../../src/lib/connectors/tally";
+import { EXAMPLE_SAP_ITEMS } from "../../src/lib/connectors/sap";
 
 export const ODOO_KEY = "demo-odoo-api-key";
 export const TALLY_COMPANY = "Kaveri Steel Ltd [DEMO]";
@@ -142,6 +143,91 @@ export function startMockTally(month: string, port = 0) {
     const from = tag("SVFROMDATE"), to = tag("SVTODATE");
     const types = [...xml.replace(/&quot;/g, '"').matchAll(/\$VoucherTypeName = "([^"]+)"/g)].map((m) => m[1]);
     out(vouchers.filter((v) => types.includes(v.type) && ymd(v.date) >= from && ymd(v.date) <= to).map((v) => v.xml).join(""));
+  });
+  return listen(server, port);
+}
+
+// ---------------------------------------------------------------- SAP S/4HANA (OData v2, same JSON as the SAP API sandbox)
+export const SAP_USER = "CL_COMM_USER";
+export const SAP_PASSWORD = "demo-sap-password";
+export const SAP_PLANT = "1710";
+/** The mill's SAP material numbers (numeric, as in most S/4HANA systems), mapped once to our codes. */
+export const SAP_ITEMS = EXAMPLE_SAP_ITEMS;
+const SAP_NO = Object.fromEntries(Object.entries(SAP_ITEMS).map(([n, c]) => [c, n]));
+
+export function startMockSap(month: string, port = 0) {
+  const s = seed(month);
+  const { prevEnd, end } = monthRange(month);
+  const odataDate = (d: string) => `/Date(${Date.parse(`${d}T00:00:00Z`)})/`;
+  const unit = (u: string) => (u === "KG" ? ["KG", "KGM"] : u === "NM3" ? ["M3", "MTQ"] : ["TO", "TNE"]);
+  const suppliers = new Map<string, string>(); // name -> number
+  const supplierNo = (name: string) => { if (!suppliers.has(name)) suppliers.set(name, String(17300001 + suppliers.size)); return suppliers.get(name)!; };
+  let docNo = 5000000001;
+  const headers: Rec[] = [];
+  const doc = (date: string, items: Rec[], ref = "", text = "") => {
+    const MaterialDocument = String(docNo++);
+    headers.push({ MaterialDocumentYear: date.slice(0, 4), MaterialDocument, PostingDate: odataDate(date), DocumentDate: odataDate(date),
+      ReferenceDocument: ref, MaterialDocumentHeaderText: text,
+      to_MaterialDocumentItem: { results: items.map((it, k) => ({ MaterialDocumentYear: date.slice(0, 4), MaterialDocument, MaterialDocumentItem: String(k + 1), Plant: SAP_PLANT,
+        StorageLocation: "171A", Batch: "", Supplier: "", ManufacturingOrder: "", Customer: "", GoodsMovementIsCancelled: false, ReversedMaterialDocument: "", ...it })) } });
+    return MaterialDocument;
+  };
+  const qtyFields = (qty: number, u: string) => { const [sap, iso] = unit(u); return { QuantityInEntryUnit: String(qty), EntryUnit: sap, EntryUnitISOCode: iso, MaterialBaseUnit: sap }; };
+
+  for (const r of s.receipts) {
+    const weighed = Number(r.Quantity) > 0;
+    // SAP refuses a 0 quantity: an unweighed truck is posted at the invoice quantity with no delivery note / ticket.
+    doc(r.Posting_Date, [{ GoodsMovementType: "101", Material: SAP_NO[r.Material_Code], Supplier: supplierNo(r.Vendor), PurchaseOrder: "4500000001", Batch: r.Lot,
+      MaterialDocumentItemText: r.Material_Desc, ...qtyFields(weighed ? Number(r.Quantity) : 25, r.UoM) }],
+      weighed && r.Weighbridge_or_RR !== "-" ? r.Weighbridge_or_RR : "", r.Remark);
+  }
+  // A receipt posted twice by mistake and reversed (102): both must be ignored.
+  const wrong = doc(`${month}-07`, [{ GoodsMovementType: "101", Material: SAP_NO.SCRAP, Supplier: supplierNo("Demo Recyclers [DEMO]"), Batch: "SCRAP-X", GoodsMovementIsCancelled: true, ...qtyFields(21.4, "T") }], "WB-99999");
+  doc(`${month}-07`, [{ GoodsMovementType: "102", Material: SAP_NO.SCRAP, Supplier: supplierNo("Demo Recyclers [DEMO]"), Batch: "SCRAP-X", ReversedMaterialDocument: wrong, ...qtyFields(21.4, "T") }], "WB-99999");
+  doc(`${month}-05`, [{ GoodsMovementType: "101", Material: "300000017", Supplier: supplierNo("Office Mart"), MaterialDocumentItemText: "A4 copier paper", QuantityInEntryUnit: "40", EntryUnit: "PC", EntryUnitISOCode: "PCE" }], "DN-5521");
+  for (const p of s.production) {
+    doc(p.Date, [["HOTMETAL", p.Hot_Metal_t], ["CRUDE", p.Crude_Steel_t], ["HRC", p.HRC_t]].map(([c, q]) =>
+      ({ GoodsMovementType: "101", Material: SAP_NO[c], ManufacturingOrder: `100${p.Date.replace(/-/g, "")}`, ...qtyFields(Number(q), "T") })));
+    doc(p.Date, [{ GoodsMovementType: "261", Material: SAP_NO.IRONORE, ManufacturingOrder: `100${p.Date.replace(/-/g, "")}`, ...qtyFields(450, "T") }]); // consumption: not read
+    if (Number(p.Tar_Sold_t) > 0) doc(p.Date, [{ GoodsMovementType: "601", Material: SAP_NO.TAR, Customer: "17100001", ...qtyFields(Number(p.Tar_Sold_t), "T") }]);
+  }
+
+  // Month-end stockyard surveys as physical inventory documents (plus a deleted line and a superseded count).
+  const counts: Rec[] = [];
+  let piNo = 100000001;
+  for (const [date, col] of [[prevEnd, "Opening_Stock_t"], [end, "Closing_Stock_t"]] as const) {
+    const PhysicalInventoryDocument = String(piNo++);
+    s.stocks.forEach((r, k) => counts.push({ PhysicalInventoryDocument, PhysicalInventoryDocumentItem: String(k + 1), Plant: SAP_PLANT, Material: SAP_NO[r.Material_Code],
+      PhysicalInventoryLastCountDate: odataDate(date), PhysicalInventoryItemIsCounted: true, PhysInvtryItemIsDeleted: false, PhysInvtryItemIsRecounted: false,
+      Quantity: String(r[col]), MaterialBaseUnit: "TO" }));
+    counts.push({ PhysicalInventoryDocument, PhysicalInventoryDocumentItem: "90", Plant: SAP_PLANT, Material: SAP_NO.COKCOAL, PhysicalInventoryLastCountDate: odataDate(date),
+      PhysicalInventoryItemIsCounted: true, PhysInvtryItemIsDeleted: false, PhysInvtryItemIsRecounted: true, Quantity: "99999", MaterialBaseUnit: "TO" });
+    counts.push({ PhysicalInventoryDocument, PhysicalInventoryDocumentItem: "91", Plant: SAP_PLANT, Material: SAP_NO.SCRAP, PhysicalInventoryLastCountDate: odataDate(date),
+      PhysicalInventoryItemIsCounted: true, PhysInvtryItemIsDeleted: true, PhysInvtryItemIsRecounted: false, Quantity: "88888", MaterialBaseUnit: "TO" });
+  }
+
+  const ms = (odata: string) => Number(/\((-?\d+)/.exec(odata)?.[1]);
+  const lit = (s: string) => Date.parse(`${s}Z`);
+  const server = http.createServer((req, res) => {
+    const out = (status: number, data: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
+    const basic = `Basic ${Buffer.from(`${SAP_USER}:${SAP_PASSWORD}`).toString("base64")}`;
+    if (req.headers.authorization !== basic) return out(401, { error: { message: { value: "Unauthorized" } } });
+    const u = new URL(req.url ?? "/", "http://x");
+    const filter = u.searchParams.get("$filter") ?? "";
+    const top = Number(u.searchParams.get("$top") ?? 1000), skip = Number(u.searchParams.get("$skip") ?? 0);
+    const page = (rows: Rec[]) => out(200, { d: { results: rows.slice(skip, skip + top) } });
+    const dates = [...filter.matchAll(/datetime'([^']+)'/g)].map((m) => lit(m[1]));
+    if (u.pathname.endsWith("/API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader")) {
+      return page(dates.length === 2 ? headers.filter((h) => ms(h.PostingDate as string) >= dates[0] && ms(h.PostingDate as string) <= dates[1]) : headers);
+    }
+    if (u.pathname.endsWith("/API_PHYSICAL_INVENTORY_DOC_SRV/A_PhysInventoryDocItem")) {
+      return page(dates.length ? counts.filter((c) => dates.includes(ms(c.PhysicalInventoryLastCountDate as string))) : counts);
+    }
+    if (u.pathname.endsWith("/API_BUSINESS_PARTNER/A_Supplier")) {
+      const ids = [...filter.matchAll(/Supplier eq '([^']+)'/g)].map((m) => m[1]);
+      return page([...suppliers].filter(([, no]) => ids.includes(no)).map(([SupplierName, Supplier]) => ({ Supplier, SupplierName })));
+    }
+    out(404, { error: { message: { value: "Resource not found" } } });
   });
   return listen(server, port);
 }

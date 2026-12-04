@@ -7,7 +7,8 @@ import { detectIssues } from "../../src/lib/datapack/engine";
 import { toPackFiles, type ErpExtract } from "../../src/lib/connectors/common";
 import { fetchOdooMonth } from "../../src/lib/connectors/odoo";
 import { fetchTallyMonth, qtyUnit } from "../../src/lib/connectors/tally";
-import { ODOO_KEY, seed, startMockOdoo, startMockTally, TALLY_COMPANY, TALLY_ITEMS } from "./mocks";
+import { fetchSapMonth } from "../../src/lib/connectors/sap";
+import { ODOO_KEY, SAP_ITEMS, SAP_PASSWORD, SAP_PLANT, SAP_USER, seed, startMockOdoo, startMockSap, startMockTally, TALLY_COMPANY, TALLY_ITEMS } from "./mocks";
 
 const month = "2027-01";
 const truth = parsePack(seed(month).files);
@@ -18,16 +19,20 @@ function asPack(x: ErpExtract) {
   return parsePack({ ...files, lab_certificates: plant.lab_certificates, gas_meter_daily: plant.gas_meter_daily } as Record<FileKind, string>);
 }
 const receiptKey = (r: { date: string; material: string; vendor: string; qty: number | null; uom: string; lot: string; ticket: string; remark: string }) =>
-  JSON.stringify([r.date, r.material, r.vendor, r.qty, r.uom === "MT" ? "T" : r.uom, r.lot, r.ticket, r.remark]); // MT and T are both tonnes
+  // MT and T are both tonnes; an unweighed truck has no ticket in SAP (it can't post 0 t), so its ticket isn't compared.
+  JSON.stringify([r.date, r.material, r.vendor, r.qty, r.uom === "MT" ? "T" : r.uom, r.lot, r.qty == null ? "" : r.ticket, r.remark]);
 const codes = (p: ReturnType<typeof parsePack>) => detectIssues(p).map((i) => i.code).sort();
 
 async function main() {
   const odoo = await startMockOdoo(month);
   const tally = await startMockTally(month);
+  const sap = await startMockSap(month);
+  const sapCfg = { url: `${sap.url}/sap/opu/odata/sap`, auth: { user: SAP_USER, password: SAP_PASSWORD }, plant: SAP_PLANT, items: SAP_ITEMS };
   try {
     const extracts = [
       await fetchOdooMonth({ url: odoo.url, apiKey: ODOO_KEY }, month),
       await fetchTallyMonth({ url: tally.url, company: TALLY_COMPANY, items: TALLY_ITEMS }, month),
+      await fetchSapMonth(sapCfg, month),
     ];
     for (const x of extracts) {
       const p = asPack(x);
@@ -44,12 +49,14 @@ async function main() {
     }
     await assert.rejects(fetchOdooMonth({ url: odoo.url, apiKey: "wrong" }, month), /refused the API key/);
     await assert.rejects(fetchTallyMonth({ url: tally.url, company: "Other Co", items: TALLY_ITEMS }, month), /SVCurrentCompany/);
+    await assert.rejects(fetchSapMonth({ ...sapCfg, auth: { user: SAP_USER, password: "wrong" } }, month), /refused the login/);
     // Real TallyPrime writes items with a second unit as "base = alternate".
     assert.deepEqual(qtyUnit(" 25.620 MT =  25620 Kg"), { qty: 25.62, uom: "MT" });
     console.log("ERP connectors: OK");
   } finally {
     await odoo.close();
     await tally.close();
+    await sap.close();
   }
 }
 

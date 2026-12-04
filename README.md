@@ -99,13 +99,14 @@ Start the demo over at any time with `npm run setup -- --reset`. This creates a 
 5. **Pitch:** €0.60 per tonne for about €155 per tonne saved (4.71 → 2.65 t/t at €75.36).
 
 ## Where the mill's data comes from
-The Mill screen asks first: **Upload files**, **Odoo**, **Tally** or **SAP** (SAP: not available yet).
+The Mill screen asks first: **Upload files**, **Odoo**, **Tally** or **SAP S/4HANA**.
 - **Odoo (19+):** the mill enters its Odoo address and database, opens its own Odoo to create an API key, and pastes it. CarbonLedger tests the key before saving and never sends it back to the browser. Odoo can't act as a login provider for other apps, so an API key is the standard way in.
 - **Tally:** TallyPrime's HTTP server (port 9000) plus a list mapping Tally stock items to material codes (`Tally item name = CODE`).
+- **SAP S/4HANA:** SAP's standard OData APIs (`API_MATERIAL_DOCUMENT_SRV`, `API_PHYSICAL_INVENTORY_DOC_SRV`, optionally `API_BUSINESS_PARTNER` for supplier names) with a communication user, or an API key for SAP's API sandbox. Goods receipts = movement type 101 with a supplier (weighbridge ticket in the header's reference document), production = 101 against a production order, coal tar sold = 601, month-end stock = physical inventory counts on the last day of each month. Cancelled postings, deleted and recounted count lines are ignored. The mill maps SAP material numbers to material codes once.
 - **Monthly sync:** pick a month that has ended and add the two files the ERP doesn't hold (lab certificates, gas-meter daily totals). Goods receipts, stock counts and production come from the ERP; non-production items are left out. The month then goes through the same issue checks as an upload.
 - Code: `src/lib/connectors/` (Odoo JSON-2 API, Tally XML), `src/components/DataSource.tsx`, `/api/connection`, `/api/connection/sync`.
-- Try it: `scripts/poc-erp/` has a real Odoo in Docker (`odoo/docker-compose.yml`, seeded by `odoo/seed.py`), a simulated Tally (`npx tsx scripts/poc-erp/serve-tally.ts 2026-08`), a loader for a real TallyPrime company (`npx tsx scripts/poc-erp/tally/load.ts 2026-08 --educational`; educational mode only accepts the 1st, 2nd and 31st, so vouchers are moved to those days), offline checks (`npx tsx scripts/poc-erp/check.ts`) and an end-to-end run to Stripe (`run.ts`).
-- Not yet: SAP, automatic scheduled sync, encrypted key storage, and limiting which addresses the server will call (needed before hosting for many mills).
+- Try it: `scripts/poc-erp/` has a real Odoo in Docker (`odoo/docker-compose.yml`, seeded by `odoo/seed.py`), a simulated Tally (`npx tsx scripts/poc-erp/serve-tally.ts 2026-08`), a loader for a real TallyPrime company (`npx tsx scripts/poc-erp/tally/load.ts 2026-08 --educational`; educational mode only accepts the 1st, 2nd and 31st, so vouchers are moved to those days), offline checks (`npx tsx scripts/poc-erp/check.ts`) and an end-to-end run to Stripe (`run.ts`). SAP: a simulated S/4HANA with the demo month (`npx tsx scripts/poc-erp/serve-sap.ts 2026-07`, same JSON as SAP's sandbox) and a check against SAP's real API sandbox (`SAP_SANDBOX_API_KEY=... npx tsx scripts/poc-erp/sap/sandbox-check.ts`, free key from api.sap.com).
+- Not yet: SAP Business One, automatic scheduled sync, encrypted key storage, and limiting which addresses the server will call (needed before hosting for many mills).
 
 ## How the numbers are calculated
 - `src/lib/cbam.ts` holds every constant, with its source.
