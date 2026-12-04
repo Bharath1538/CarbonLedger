@@ -19,7 +19,9 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   }
   const importer = d.prepare("SELECT * FROM importers WHERE id = ?").get(s.importer_id) as ImporterRow;
 
-  const identifier = `shipment_${s.code}`; // idempotency: a retry never double-bills
+  // Idempotency: a retry never double-bills. Scoped to the customer because Stripe keeps
+  // identifiers for a while, and a demo reset (new customer) reuses the same shipment codes.
+  const identifier = `${importer.stripe_customer_id}_shipment_${s.code}`;
   try {
     await stripe().billing.meterEvents.create({
       event_name: METER_EVENT_NAME,
