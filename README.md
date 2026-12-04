@@ -104,7 +104,7 @@ The Mill screen asks first: **Upload files**, **Odoo**, **Tally** or **SAP** (SA
 - **Tally:** TallyPrime's HTTP server (port 9000) plus a list mapping Tally stock items to material codes (`Tally item name = CODE`).
 - **Monthly sync:** pick a month that has ended and add the two files the ERP doesn't hold (lab certificates, gas-meter daily totals). Goods receipts, stock counts and production come from the ERP; non-production items are left out. The month then goes through the same issue checks as an upload.
 - Code: `src/lib/connectors/` (Odoo JSON-2 API, Tally XML), `src/components/DataSource.tsx`, `/api/connection`, `/api/connection/sync`.
-- Try it: `scripts/poc-erp/` has a real Odoo in Docker (`odoo/docker-compose.yml`, seeded by `odoo/seed.py`), a simulated Tally (`npx tsx scripts/poc-erp/serve-tally.ts 2026-08`), offline checks (`npx tsx scripts/poc-erp/check.ts`) and an end-to-end run to Stripe (`run.ts`).
+- Try it: `scripts/poc-erp/` has a real Odoo in Docker (`odoo/docker-compose.yml`, seeded by `odoo/seed.py`), a simulated Tally (`npx tsx scripts/poc-erp/serve-tally.ts 2026-08`), a loader for a real TallyPrime company (`npx tsx scripts/poc-erp/tally/load.ts 2026-08 --educational`; educational mode only accepts the 1st, 2nd and 31st, so vouchers are moved to those days), offline checks (`npx tsx scripts/poc-erp/check.ts`) and an end-to-end run to Stripe (`run.ts`).
 - Not yet: SAP, automatic scheduled sync, encrypted key storage, and limiting which addresses the server will call (needed before hosting for many mills).
 
 ## How the numbers are calculated

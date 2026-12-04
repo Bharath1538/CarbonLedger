@@ -6,7 +6,7 @@ import { parsePack, type FileKind } from "../../src/lib/datapack/parse";
 import { detectIssues } from "../../src/lib/datapack/engine";
 import { toPackFiles, type ErpExtract } from "../../src/lib/connectors/common";
 import { fetchOdooMonth } from "../../src/lib/connectors/odoo";
-import { fetchTallyMonth } from "../../src/lib/connectors/tally";
+import { fetchTallyMonth, qtyUnit } from "../../src/lib/connectors/tally";
 import { ODOO_KEY, seed, startMockOdoo, startMockTally, TALLY_COMPANY, TALLY_ITEMS } from "./mocks";
 
 const month = "2027-01";
@@ -44,6 +44,8 @@ async function main() {
     }
     await assert.rejects(fetchOdooMonth({ url: odoo.url, apiKey: "wrong" }, month), /refused the API key/);
     await assert.rejects(fetchTallyMonth({ url: tally.url, company: "Other Co", items: TALLY_ITEMS }, month), /SVCurrentCompany/);
+    // Real TallyPrime writes items with a second unit as "base = alternate".
+    assert.deepEqual(qtyUnit(" 25.620 MT =  25620 Kg"), { qty: 25.62, uom: "MT" });
     console.log("ERP connectors: OK");
   } finally {
     await odoo.close();
