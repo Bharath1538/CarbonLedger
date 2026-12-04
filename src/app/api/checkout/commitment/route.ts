@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
+import { rateLimit } from "@/lib/rateLimit";
 import { db, log } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import { PRICING } from "@/lib/cbam";
 import type { ImporterRow } from "@/lib/queries";
 
 // Importer prepays the annual commitment by card. The webhook turns it into a billing credit.
-export async function POST() {
+export async function POST(req: Request) {
+  const limited = rateLimit(req, "payments");
+  if (limited) return limited;
   const importer = db().prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
   if (!importer) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
   if (importer.commitment_paid) return NextResponse.json({ error: "Commitment already paid" }, { status: 409 });

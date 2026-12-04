@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { rateLimit } from "@/lib/rateLimit";
 import type Stripe from "stripe";
 import { db } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
@@ -11,7 +12,9 @@ export const dynamic = "force-dynamic";
  * - importer: card payments with receipts, and invoices with their paid status + PDF
  * - provider (CarbonLedger): Stripe fees, net received, account balance, credit consumed
  */
-export async function GET() {
+export async function GET(req: Request) {
+  const limited = rateLimit(req, "payments");
+  if (limited) return limited;
   const importer = db().prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
   if (!importer) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
   const s = stripe();
