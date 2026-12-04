@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   id INTEGER PRIMARY KEY, stripe_id TEXT UNIQUE NOT NULL, type TEXT NOT NULL,
   summary TEXT, received_at TEXT NOT NULL
 );
+-- Where a mill's month-end data comes from (upload / odoo / tally). Config holds the API key: never sent to the browser.
+CREATE TABLE IF NOT EXISTS connections (
+  mill_id INTEGER PRIMARY KEY, source TEXT NOT NULL, config_json TEXT NOT NULL DEFAULT '{}',
+  connected_at TEXT NOT NULL, last_sync_month TEXT, last_sync_at TEXT
+);
 CREATE TABLE IF NOT EXISTS app_log (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, message TEXT NOT NULL
 );

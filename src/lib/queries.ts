@@ -1,6 +1,6 @@
 import { db } from "./db";
 import {
-  RULE_7208_INDIA, CERT_PRICE_EUR, defaultWithMarkup, costPerTonneDefault, costPerTonneActual,
+  ruleFor, DEFAULTS_7208, CERT_PRICE_EUR, defaultWithMarkup, costPerTonneDefault, costPerTonneActual,
   grossSavingPerTonne, serviceFeeEur,
 } from "./cbam";
 
@@ -22,6 +22,7 @@ export function getState() {
   const d = db();
   const importer = d.prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
   const mill = d.prepare("SELECT * FROM mills ORDER BY id LIMIT 1").get() as Record<string, unknown> | undefined;
+  const country = String(mill?.country ?? "IN");
   const months = d.prepare("SELECT * FROM months ORDER BY month DESC").all() as MonthRow[];
   const shipments = (d.prepare("SELECT * FROM shipments ORDER BY code").all() as ShipmentRow[]).map((s) => {
     const m = months.find((x) => x.id === s.month_id);
@@ -30,9 +31,9 @@ export function getState() {
       ...s,
       month: m?.month ?? "",
       month_ready: Boolean(m?.ready),
-      cost_default_eur: costPerTonneDefault(2026) * s.tonnes,
+      cost_default_eur: costPerTonneDefault(country, 2026) * s.tonnes,
       cost_actual_eur: s.status === "verified" ? costPerTonneActual(see, 2026) * s.tonnes : null,
-      gross_saving_eur: s.status === "verified" ? grossSavingPerTonne(see, 2026) * s.tonnes : 0,
+      gross_saving_eur: s.status === "verified" ? grossSavingPerTonne(see, country, 2026) * s.tonnes : 0,
       service_fee_eur: s.status === "verified" ? serviceFeeEur(s.tonnes) : 0,
     };
   });
@@ -52,11 +53,12 @@ export function getState() {
       gross_saving_eur: shipments.reduce((n, s) => n + s.gross_saving_eur, 0),
     },
     rule: {
-      ...RULE_7208_INDIA,
-      default_with_markup_2026: defaultWithMarkup(2026),
-      cost_per_tonne_default_2026: costPerTonneDefault(2026),
+      ...ruleFor(country),
+      default_with_markup_2026: defaultWithMarkup(country, 2026),
+      cost_per_tonne_default_2026: costPerTonneDefault(country, 2026),
       cert_price: CERT_PRICE_EUR,
     },
+    countries: Object.entries(DEFAULTS_7208).map(([code, c]) => ({ code, ...c })),
     events,
     appLog,
   };
