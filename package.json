@@ -16,6 +16,7 @@
   "dependencies": {
     "better-sqlite3": "^12.11.1",
     "next": "15.5.29",
+    "pdfjs-dist": "5.4.296",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "stripe": "^23.2.0",

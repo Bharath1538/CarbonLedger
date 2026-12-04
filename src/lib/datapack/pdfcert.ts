@@ -1,4 +1,13 @@
-import { extractText } from "unpdf";
+import { definePDFJSModule, extractText } from "unpdf";
+
+// Use PDF.js's "legacy" build: unpdf's bundled build needs the ES2025 Iterator global (Node 22+);
+// the legacy build also runs on Node 20, which one of our laptops uses.
+let pdfjsConfigured = false;
+function configurePdfjsLegacy() {
+  if (pdfjsConfigured) return;
+  definePDFJSModule(() => import("pdfjs-dist/legacy/build/pdf.mjs"));
+  pdfjsConfigured = true;
+}
 import { z } from "zod";
 import { MATERIAL, MATERIALS } from "./materials";
 
@@ -51,6 +60,7 @@ export function isPdf(content: Buffer) {
 
 /** Read every certificate in one PDF. Values are proposals until the mill confirms them. */
 export async function extractCerts(pdf: Buffer, filename: string): Promise<CertRow[]> {
+  configurePdfjsLegacy();
   const { text } = await extractText(new Uint8Array(pdf), { mergePages: true });
   // shortcut: text-based PDFs only; scanned certificates need OCR or a vision model.
   if (text.trim().length < 20) throw new Error("no text in this PDF; it may be a scanned image");
