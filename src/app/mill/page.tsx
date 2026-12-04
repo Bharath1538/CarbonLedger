@@ -5,6 +5,7 @@ import { useAppState, postJson } from "@/components/useAppState";
 import { PageHead, StatusPill, SetupNeeded, t } from "@/components/ui";
 import MonthDetail, { MonthStatus } from "@/components/MonthDetail";
 import CertReview from "@/components/CertReview";
+import DataSource from "@/components/DataSource";
 import type { CertRow } from "@/lib/datapack/pdfcert";
 
 const SAMPLE_FILES = ["goods_receipts", "stock_statement", "lab_certificates", "gas_meter_daily", "production_log"].map(
@@ -20,6 +21,8 @@ export default function MillPage() {
   const [busy, setBusy] = useState(false);
   const [ship, setShip] = useState({ code: "KS-2203", month: "", tonnes: "800" });
   const [shipMsg, setShipMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [countryMsg, setCountryMsg] = useState<string | null>(null);
+  const [source, setSource] = useState<"upload" | "odoo" | "tally">("upload");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const months = useMemo(() => state?.months ?? [], [state?.months]);
@@ -68,6 +71,16 @@ export default function MillPage() {
     }
   }
 
+  async function setCountry(country: string) {
+    setCountryMsg(null);
+    try {
+      await postJson("/api/mill/country", { country });
+      refresh();
+    } catch (err) {
+      setCountryMsg((err as Error).message);
+    }
+  }
+
   async function submitShipment(e: React.FormEvent) {
     e.preventDefault();
     setShipMsg(null);
@@ -82,9 +95,29 @@ export default function MillPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHead eyebrow="Mill · Kaveri Steel Ltd · Jamshedpur, India · integrated BF/BOF · CN 7208" title="Month-end emissions data">
+      <PageHead eyebrow={`Mill · Kaveri Steel Ltd · ${state?.rule.country ?? "…"} · integrated BF/BOF · CN 7208`} title="Month-end emissions data">
         Upload the exports your systems already produce. CarbonLedger reconciles them, flags what a verifier would reject, and builds the EU carbon mass balance.
       </PageHead>
+
+      <section className="card flex flex-wrap items-center gap-3 p-4 text-sm">
+        <label htmlFor="mill-country" className="font-bold">Country of origin</label>
+        <select
+          id="mill-country"
+          className="rounded-lg border border-line bg-surface px-2 py-1"
+          value={state?.rule.countryCode ?? ""}
+          disabled={!state || state.shipments.some((s) => s.status === "verified")}
+          onChange={(e) => setCountry(e.target.value)}
+        >
+          {state?.countries.map((c) => (
+            <option key={c.code} value={c.code}>{c.name} ({t(c.value, 3)} t CO₂e/t)</option>
+          ))}
+        </select>
+        <span className="text-muted">
+          The EU default for this country is what your buyer pays on without verified data.
+          {state?.shipments.some((s) => s.status === "verified") ? " Locked: shipments are already verified." : ""}
+        </span>
+        {countryMsg && <span role="alert" className="text-bad">{countryMsg}</span>}
+      </section>
 
       <div className="grid gap-3 sm:grid-cols-3">
         {months.map((m) => (
@@ -103,6 +136,9 @@ export default function MillPage() {
         ))}
       </div>
 
+      <DataSource onSource={setSource} onImported={(m) => { refresh(); setSelected(m); }} />
+
+      {source === "upload" ? (
       <section className="card p-5">
         <h2 className="font-display text-lg font-bold">Import a month-end data pack</h2>
         <p className="mt-1 text-sm text-ink-2">
@@ -129,6 +165,7 @@ export default function MillPage() {
           ))}
         </p>
       </section>
+      ) : null}
 
       {selected ? <MonthDetail month={selected} mode="mill" version={current?.updated_at} onChanged={refresh} /> : null}
 

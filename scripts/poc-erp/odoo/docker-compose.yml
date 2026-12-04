@@ -1,0 +1,28 @@
+# Real Odoo 19 Community for the ERP connector demo (local only, demo data).
+#   docker compose -f scripts/poc-erp/odoo/docker-compose.yml up -d
+#   open http://localhost:8069  (login admin / admin)
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo
+      POSTGRES_DB: postgres
+    volumes:
+      - odoo-db:/var/lib/postgresql/data
+  odoo:
+    image: odoo:19.0
+    depends_on: [db]
+    ports:
+      - "127.0.0.1:8069:8069"
+    environment:
+      HOST: db
+      USER: odoo
+      PASSWORD: odoo
+    volumes:
+      - odoo-files:/var/lib/odoo
+      - ../../../data/odoo-seed:/seed
+      - ./seed.py:/scripts/seed.py:ro
+volumes:
+  odoo-db:
+  odoo-files:

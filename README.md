@@ -98,6 +98,15 @@ Start the demo over at any time with `npm run setup -- --reset`. This creates a 
    - **Close billing period now (demo):** the invoice is finalised, `invoice.paid` arrives and the CBAM report unlocks.
 5. **Pitch:** €0.60 per tonne for about €155 per tonne saved (4.71 → 2.65 t/t at €75.36).
 
+## Where the mill's data comes from
+The Mill screen asks first: **Upload files**, **Odoo**, **Tally** or **SAP** (SAP: not available yet).
+- **Odoo (19+):** the mill enters its Odoo address and database, opens its own Odoo to create an API key, and pastes it. CarbonLedger tests the key before saving and never sends it back to the browser. Odoo can't act as a login provider for other apps, so an API key is the standard way in.
+- **Tally:** TallyPrime's HTTP server (port 9000) plus a list mapping Tally stock items to material codes (`Tally item name = CODE`).
+- **Monthly sync:** pick a month that has ended and add the two files the ERP doesn't hold (lab certificates, gas-meter daily totals). Goods receipts, stock counts and production come from the ERP; non-production items are left out. The month then goes through the same issue checks as an upload.
+- Code: `src/lib/connectors/` (Odoo JSON-2 API, Tally XML), `src/components/DataSource.tsx`, `/api/connection`, `/api/connection/sync`.
+- Try it: `scripts/poc-erp/` has a real Odoo in Docker (`odoo/docker-compose.yml`, seeded by `odoo/seed.py`), a simulated Tally (`npx tsx scripts/poc-erp/serve-tally.ts 2026-08`), offline checks (`npx tsx scripts/poc-erp/check.ts`) and an end-to-end run to Stripe (`run.ts`).
+- Not yet: SAP, automatic scheduled sync, encrypted key storage, and limiting which addresses the server will call (needed before hosting for many mills).
+
 ## How the numbers are calculated
 - `src/lib/cbam.ts` holds every constant, with its source.
 - **Default value:** depends on the mill's country, set on the Mill screen. CN 7208, route BF/BOF: India **4.28**, China 3.187, Türkiye 2.428, South Korea 2.118, and 21 more in `DEFAULTS_7208` (EU default values, Reg. 2025/2621 as corrected by 2026/1740). Route (E) countries and sanctioned origins (Russia, Iran) are left out. The country locks once a shipment is verified.
