@@ -71,9 +71,9 @@ const blocks = (xml: string, tag: string) =>
 const val = (xml: string, tag: string) => unesc(blocks(xml, tag)[0]?.trim() ?? "");
 const isoDate = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
 
-/** "23,680 Kg" / " 23.58 MT" -> quantity + unit. */
-function qtyUnit(s: string): { qty: number; uom: string } {
-  const m = /^\s*(-?[\d,.]+)\s*(.*)$/.exec(s);
+/** "23,680 Kg" / " 23.58 MT" / " 25.620 MT =  25620 Kg" (item with a second unit: base unit first) -> quantity + unit. */
+export function qtyUnit(s: string): { qty: number; uom: string } {
+  const m = /^\s*(-?[\d,.]+)\s*([^=]*)/.exec(s);
   return m ? { qty: Number(m[1].replace(/,/g, "")), uom: m[2].trim() } : { qty: NaN, uom: "" };
 }
 
@@ -114,7 +114,8 @@ export async function fetchTallyMonth(cfg: TallyConfig, month: string): Promise<
         const [ticket, ...remark] = val(v, "NARRATION").split("|").map((s) => s.trim());
         receipts.push({
           gr_no: no, date, material, desc: item, vendor: val(v, "PARTYLEDGERNAME"),
-          qty: q.qty > 0 ? q.qty : null, // a receipt posted with 0 = truck not weighed
+          // Not weighed = no weighbridge/rail ticket (Tally refuses 0 qty, so it's booked at invoice qty), as in Odoo; gas is metered.
+          qty: q.qty > 0 && (normUom(q.uom) === "NM3" || (ticket && ticket !== "-")) ? q.qty : null,
           uom: normUom(q.uom), lot: val(blocks(e, "BATCHALLOCATIONS.LIST")[0] ?? "", "BATCHNAME"),
           ticket: ticket || "-", remark: remark.join(" | "),
         });
