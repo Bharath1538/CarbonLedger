@@ -1,5 +1,5 @@
 // Shared output of the ERP connectors: the three month-end exports an ERP can supply.
-// Lab certificates and gas-meter readings are not in Odoo or Tally (lab system / plant historian),
+// Lab certificates and gas-meter readings are not in Odoo, Tally or SAP (lab system / plant historian),
 // so the mill still uploads those two as files.
 import { MATERIAL, MATERIALS } from "../datapack/materials";
 import { toCsv } from "../datapack/csv";
@@ -24,7 +24,10 @@ export const STOCKED = MATERIALS.filter((m) => m.role !== "output" && m.unit ===
 export const isProductionMaterial = (code: string) => code in MATERIAL;
 
 /** ERP unit names -> the units our engine understands. */
-const UOM: Record<string, string> = { t: "T", mt: "MT", tonne: "T", tonnes: "T", kg: "KG", "m³": "NM3", m3: "NM3", nm3: "NM3", scm: "NM3" };
+const UOM: Record<string, string> = {
+  t: "T", mt: "MT", tonne: "T", tonnes: "T", kg: "KG", "m³": "NM3", m3: "NM3", nm3: "NM3", scm: "NM3",
+  to: "T", tne: "T", kgm: "KG", mtq: "NM3", // SAP internal (TO) and ISO (TNE, KGM, MTQ) unit codes
+};
 export const normUom = (u: string) => UOM[u.trim().toLowerCase()] ?? u.trim().toUpperCase();
 
 export function monthRange(month: string) {

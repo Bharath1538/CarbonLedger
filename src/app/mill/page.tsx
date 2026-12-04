@@ -22,7 +22,7 @@ export default function MillPage() {
   const [ship, setShip] = useState({ code: "KS-2203", month: "", tonnes: "800" });
   const [shipMsg, setShipMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [countryMsg, setCountryMsg] = useState<string | null>(null);
-  const [source, setSource] = useState<"upload" | "odoo" | "tally">("upload");
+  const [source, setSource] = useState<"upload" | "odoo" | "tally" | "sap">("upload");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const months = useMemo(() => state?.months ?? [], [state?.months]);
