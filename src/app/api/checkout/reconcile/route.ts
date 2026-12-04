@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { rateLimit } from "@/lib/rateLimit";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
@@ -10,6 +11,8 @@ const Body = z.object({ session_id: z.string().startsWith("cs_").optional() });
 // Safety net for the live demo: when the importer returns from Checkout, ask Stripe directly
 // whether the session is paid. The webhook stays the primary path; this only fills a missed one.
 export async function POST(req: Request) {
+  const limited = rateLimit(req, "payments");
+  if (limited) return limited;
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "Bad session id" }, { status: 400 });
   const importer = db().prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
