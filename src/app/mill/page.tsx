@@ -127,7 +127,7 @@ export default function MillPage() {
             className={`card flex flex-col items-start gap-1.5 p-4 text-left ${selected === m.month ? "border-accent" : ""}`}
             style={selected === m.month ? { borderColor: "var(--accent)", boxShadow: "0 0 0 1px var(--accent)" } : undefined}
           >
-            <span className="font-display text-lg font-bold">{m.month}</span>
+            <span className="font-display text-lg font-semibold">{m.month}</span>
             <MonthStatus ready={Boolean(m.ready)} openIssues={m.open_issues} see={m.see} />
             <span className="text-sm text-ink-2 num">
               {m.see == null ? "Emissions per tonne: —" : `${t(m.see, 3)} t CO₂e/t`} · {t(m.hrc_t ?? 0, 0)} t coil
@@ -140,7 +140,7 @@ export default function MillPage() {
 
       {source === "upload" ? (
       <section className="card p-5">
-        <h2 className="font-display text-lg font-bold">Import a month-end data pack</h2>
+        <h2 className="font-display text-lg font-semibold">Import a month-end data pack</h2>
         <p className="mt-1 text-sm text-ink-2">
           Five exports (CSV or Excel): ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals, production log.
           Lab certificates can also be PDFs: they are read automatically and you confirm every value before import.
@@ -171,7 +171,7 @@ export default function MillPage() {
 
       <div className="grid gap-5 xl:grid-cols-2">
         <form onSubmit={submitShipment} className="card flex flex-col gap-3 p-5">
-          <h2 className="font-display text-lg font-bold">Submit a shipment for verification</h2>
+          <h2 className="font-display text-lg font-semibold">Submit a shipment for verification</h2>
           <p className="text-sm text-ink-2">Only months with no open issues can be submitted. The shipment takes that month&apos;s emissions per tonne.</p>
           <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col gap-1"><span className="label">Code</span>
@@ -194,7 +194,7 @@ export default function MillPage() {
         </form>
 
         <section className="card p-5">
-          <h2 className="font-display text-lg font-bold">Shipments to Rheinstahl Handel (DE)</h2>
+          <h2 className="font-display text-lg font-semibold">Shipments to Rheinstahl Handel (DE)</h2>
           <ul className="mt-3 flex flex-col gap-2">
             {state?.shipments.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-chip px-3 py-2 text-sm num">

@@ -30,7 +30,7 @@ export function MonthStatus({ ready, openIssues, see }: { ready: boolean; openIs
     : see == null
       ? ["var(--bad-bg)", "var(--bad)", "Cannot be calculated"]
       : ["var(--warn-bg)", "var(--warn)", `${openIssues} issue${openIssues === 1 ? "" : "s"} to resolve`];
-  return <span className="inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 font-mono text-xs font-medium" style={{ background: bg, color: fg }}>{label}</span>;
+  return <span className="inline-block whitespace-nowrap badge" style={{ background: bg, color: fg }}>{label}</span>;
 }
 
 const ROW_STATUS: Record<TraceRow["status"], [string, string]> = {
@@ -180,7 +180,7 @@ export default function MonthDetail({ month, mode, version, onChanged }: { month
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="label">Month-end data pack · imported {when(data.importedAt)}</span>
-            <h2 className="font-display text-2xl font-extrabold">{month}</h2>
+            <h2 className="font-display text-2xl font-semibold">{month}</h2>
           </div>
           <MonthStatus ready={r.ready} openIssues={r.openBlocking} see={r.see} />
         </div>
@@ -193,7 +193,7 @@ export default function MonthDetail({ month, mode, version, onChanged }: { month
           ].map(([k, v]) => (
             <div key={k} className="rounded-lg bg-chip px-3 py-2">
               <div className="label">{k}</div>
-              <div className="font-display text-xl font-bold num">{v}</div>
+              <div className="font-display text-xl font-semibold num">{v}</div>
             </div>
           ))}
         </div>
@@ -205,7 +205,7 @@ export default function MonthDetail({ month, mode, version, onChanged }: { month
       </section>
 
       <section className="card p-5">
-        <h3 className="font-display text-lg font-bold">
+        <h3 className="font-display text-lg font-semibold">
           {mode === "mill" ? "Data issues to resolve" : "Data issues and the mill's decisions"} ({r.issues.length})
         </h3>
         {err ? <p className="mt-2 text-sm text-bad">{err}</p> : null}
@@ -226,7 +226,7 @@ export default function MonthDetail({ month, mode, version, onChanged }: { month
       </section>
 
       <section className="card min-w-0 p-5">
-        <h3 className="font-display text-lg font-bold">Carbon mass balance</h3>
+        <h3 className="font-display text-lg font-semibold">Carbon mass balance</h3>
         <p className="mt-1 text-sm text-ink-2">EU method for iron and steel: all carbon in minus carbon leaving in products. Click a material to see the source rows behind its number.</p>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm num">
@@ -243,7 +243,7 @@ export default function MonthDetail({ month, mode, version, onChanged }: { month
       </section>
 
       <section className="card p-5">
-        <h3 className="font-display text-lg font-bold">Source exports (as uploaded)</h3>
+        <h3 className="font-display text-lg font-semibold">Source exports (as uploaded)</h3>
         <ul className="mt-3 grid gap-2 sm:grid-cols-2">
           {data.files.map((f) => (
             <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-chip px-3 py-2 text-sm">

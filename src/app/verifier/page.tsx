@@ -45,7 +45,7 @@ export default function VerifierPage() {
       </PageHead>
 
       <section className="card p-5">
-        <h2 className="font-display text-lg font-bold">Waiting for review</h2>
+        <h2 className="font-display text-lg font-semibold">Waiting for review</h2>
         {queue.length === 0 ? <p className="mt-2 text-sm text-ink-2">Nothing waiting. Submitted shipments appear here.</p> : (
           <div className="mt-3 flex flex-wrap gap-2">
             {queue.map((q) => (
@@ -68,7 +68,7 @@ export default function VerifierPage() {
         <>
           <section className="card p-5" style={{ borderColor: "var(--accent)" }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-xl font-bold">{s.code} · {t(s.tonnes)} t hot-rolled coil from {s.month}</h2>
+              <h2 className="font-display text-xl font-semibold">{s.code} · {t(s.tonnes)} t hot-rolled coil from {s.month}</h2>
               <StatusPill status={s.status} />
             </div>
             <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -90,7 +90,7 @@ export default function VerifierPage() {
 
       {decided.length ? (
         <section className="card p-5">
-          <h2 className="font-display text-lg font-bold">Decided</h2>
+          <h2 className="font-display text-lg font-semibold">Decided</h2>
           <ul className="mt-3 flex flex-col gap-2 text-sm">
             {decided.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-chip px-3 py-2">

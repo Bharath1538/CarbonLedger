@@ -25,7 +25,7 @@ export default function Overview() {
       </div>
 
       <section className="card p-5">
-        <h2 className="font-display text-lg font-bold">The trust rule</h2>
+        <h2 className="font-display text-lg font-semibold">The trust rule</h2>
         <ol className="mt-3 grid gap-3 sm:grid-cols-4">
           {[
             ["Mill", "Uploads the month-end exports it already has: ERP receipts, stock survey, lab certificates, gas meter, production. We flag data gaps and build the carbon mass balance."],
@@ -33,10 +33,10 @@ export default function Overview() {
             ["Stripe meter", "Approval sends a tonnes_verified meter event. Rejection sends nothing."],
             ["Importer", "Prepays a €5,000 commitment by card. Verified tonnes draw down that credit on the invoice."],
           ].map(([h, p], i) => (
-            <li key={h} className="flex flex-col gap-1 rounded-lg bg-chip p-3">
-              <span className="font-mono text-xs text-muted">Step {i + 1}</span>
+            <li key={h} className="flex min-w-0 flex-col gap-1 rounded-lg bg-chip p-3">
+              <span className="text-xs font-semibold text-accent">Step {i + 1}</span>
               <b className="font-display">{h}</b>
-              <span className="text-sm text-ink-2">{p}</span>
+              <span className="text-sm text-ink-2 [overflow-wrap:anywhere]">{p}</span>
             </li>
           ))}
         </ol>
@@ -50,7 +50,7 @@ export default function Overview() {
           { href: "/importer", title: "Importer", who: "Rheinstahl Handel · Hamburg, Germany", what: "Pay commitment, see savings, invoice and report" },
         ].map((c) => (
           <Link key={c.href} href={c.href} className="card flex flex-col gap-1 p-4 hover:border-accent">
-            <span className="font-display text-lg font-bold">{c.title} →</span>
+            <span className="font-display text-lg font-semibold">{c.title} →</span>
             <span className="text-xs text-muted">{c.who}</span>
             <span className="text-sm text-ink-2">{c.what}</span>
           </Link>

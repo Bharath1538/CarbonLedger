@@ -27,7 +27,7 @@ export default function ProviderPage() {
       </div>
 
       <section className="card p-5">
-        <h2 className="font-display text-lg font-bold">How the money reaches us</h2>
+        <h2 className="font-display text-lg font-semibold">How the money reaches us</h2>
         <ol className="mt-3 grid gap-3 sm:grid-cols-4">
           {[
             ["Card charged", "Checkout charges the importer. Stripe sends checkout.session.completed, which grants the credit."],
@@ -35,10 +35,10 @@ export default function ProviderPage() {
             ["Available", "On the date shown per payment, the money becomes available."],
             ["Payout", "Stripe pays out to our bank on the payout schedule set in the Dashboard. A real Indian account needs export details (purpose code)."],
           ].map(([h, t], i) => (
-            <li key={h} className="flex flex-col gap-1 rounded-lg bg-chip p-3">
-              <span className="font-mono text-xs text-muted">Step {i + 1}</span>
+            <li key={h} className="flex min-w-0 flex-col gap-1 rounded-lg bg-chip p-3">
+              <span className="text-xs font-semibold text-accent">Step {i + 1}</span>
               <b className="font-display">{h}</b>
-              <span className="text-sm text-ink-2">{t}</span>
+              <span className="text-sm text-ink-2 [overflow-wrap:anywhere]">{t}</span>
             </li>
           ))}
         </ol>
@@ -53,7 +53,7 @@ export default function ProviderPage() {
 
       <section className="card min-w-0 p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="font-display text-lg font-bold">Payments and invoices from Rheinstahl Handel</h2>
+          <h2 className="font-display text-lg font-semibold">Payments and invoices from Rheinstahl Handel</h2>
           <button className="btn btn-ghost" onClick={reload}>Refresh</button>
         </div>
         <PaymentsList data={data} showFees />

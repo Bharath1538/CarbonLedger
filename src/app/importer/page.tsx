@@ -87,7 +87,7 @@ export default function ImporterPage() {
 
       <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
         <div className="min-w-0">
-          <h2 className="font-display text-lg font-bold">Annual commitment</h2>
+          <h2 className="font-display text-lg font-semibold">Annual commitment</h2>
           <p className="text-sm text-ink-2">
             {paid
               ? `Paid. Stripe credit grant ${imp?.credit_grant_id} covers metered usage.`
@@ -100,7 +100,7 @@ export default function ImporterPage() {
       </section>
 
       <section className="card min-w-0 p-5">
-        <h2 className="font-display text-lg font-bold">Shipments from Kaveri Steel ({state?.rule.countryCode ?? "…"}), hot-rolled coil CN 7208</h2>
+        <h2 className="font-display text-lg font-semibold">Shipments from Kaveri Steel ({state?.rule.countryCode ?? "…"}), hot-rolled coil CN 7208</h2>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[680px] text-sm num">
             <thead className="text-left text-xs text-muted">
@@ -129,7 +129,7 @@ export default function ImporterPage() {
       <div className="grid gap-5 xl:grid-cols-2">
         <section className="card min-w-0 p-5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-bold">Upcoming invoice (Stripe)</h2>
+            <h2 className="font-display text-lg font-semibold">Upcoming invoice (Stripe)</h2>
             <button className="btn btn-ghost" onClick={loadPreview}>Refresh</button>
           </div>
           {!preview ? <p className="mt-3 text-sm text-muted">Loading…</p> : preview.error ? (
@@ -159,7 +159,7 @@ export default function ImporterPage() {
         </section>
 
         <section className="card min-w-0 p-5">
-          <h2 className="font-display text-lg font-bold">CBAM declaration data</h2>
+          <h2 className="font-display text-lg font-semibold">CBAM declaration data</h2>
           {imp?.report_unlocked ? (
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[420px] text-sm num">
@@ -186,7 +186,7 @@ export default function ImporterPage() {
 
       <section className="card min-w-0 p-5">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-lg font-bold">Payments and receipts</h2>
+          <h2 className="font-display text-lg font-semibold">Payments and receipts</h2>
           <button className="btn btn-ghost" onClick={reloadPayments}>Refresh</button>
         </div>
         <p className="mb-3 text-sm text-ink-2">

@@ -105,7 +105,7 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
 
   return (
     <section className="card p-5">
-      <h2 className="font-display text-lg font-bold">Where does your month-end data come from?</h2>
+      <h2 className="font-display text-lg font-semibold">Where does your month-end data come from?</h2>
       <fieldset className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <legend className="sr-only">Data source</legend>
         {OPTIONS.map((o) => {

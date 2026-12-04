@@ -1,28 +1,43 @@
 @import "tailwindcss";
 
-/* CarbonLedger: cool steel neutrals, cobalt accent, signal colours for state. */
+/* CarbonLedger: a quiet payments-dashboard look. White surfaces, hairline borders,
+   one indigo accent, soft status badges. Light + dark. */
 :root {
-  --bg: #eef1f4;
-  --surface: #fbfcfd;
-  --ink: #0f151a;
-  --ink-2: #46525d;
-  --muted: #77828d;
-  --line: #dbe1e7;
-  --accent: #2147c9;
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --sidebar: #fbfbfc;
+  --ink: #1f2330;
+  --ink-2: #4c5366;
+  --muted: #6b7286;
+  --line: #e3e6ec;
+  --line-strong: #d3d8e0;
+  --accent: #5b4ff0;
+  --accent-hover: #4a3fe0;
+  --accent-soft: #eeedfe;
   --accent-ink: #ffffff;
-  --chip: #e3e8ee;
-  --ok: #1d7a3a;
-  --ok-bg: #e2f3e6;
-  --warn: #8a5a00;
-  --warn-bg: #fff3d6;
-  --bad: #a3271a;
-  --bad-bg: #fde6e2;
+  --chip: #f3f5f8;
+  --ok: #0f6a2a;
+  --ok-bg: #d9f5d6;
+  --warn: #9a4400;
+  --warn-bg: #fdefc5;
+  --bad: #b0123f;
+  --bad-bg: #fde3ec;
+  --sandbox: #c25100;
+  --sandbox-bg: #fff4e5;
+  --shadow-card: 0 1px 2px rgba(31, 35, 48, 0.05);
+  --shadow-btn: 0 1px 1px rgba(0, 0, 0, 0.1), 0 2px 5px rgba(60, 66, 87, 0.1);
+  --ring-ghost: 0 0 0 1px rgba(64, 68, 82, 0.16), 0 1px 1px rgba(0, 0, 0, 0.06);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e1215; --surface: #151a1e; --ink: #edf1f4; --ink-2: #b6c0c8; --muted: #86919b;
-    --line: #273038; --accent: #8aa4ff; --accent-ink: #0e1215; --chip: #20272d;
-    --ok: #9fe0b0; --ok-bg: #12301c; --warn: #f1d38c; --warn-bg: #2c2410; --bad: #f4b0a3; --bad-bg: #3a1813;
+    --bg: #0e1016; --surface: #151821; --sidebar: #12141c; --ink: #e9ebf1; --ink-2: #b4b9c6; --muted: #8b91a2;
+    --line: #262a36; --line-strong: #323746; --accent: #8f86ff; --accent-hover: #a49dff; --accent-soft: #24224a;
+    --accent-ink: #0e1016; --chip: #1c1f2b;
+    --ok: #8fe0a2; --ok-bg: #12301c; --warn: #f3cd7f; --warn-bg: #33270f; --bad: #f5a3bc; --bad-bg: #3b1424;
+    --sandbox: #ffb469; --sandbox-bg: #2e1f0e;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-btn: 0 1px 1px rgba(0, 0, 0, 0.3);
+    --ring-ghost: 0 0 0 1px rgba(255, 255, 255, 0.12);
     color-scheme: dark;
   }
 }
@@ -30,11 +45,13 @@
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
+  --color-sidebar: var(--sidebar);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-muted: var(--muted);
   --color-line: var(--line);
   --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
   --color-accent-ink: var(--accent-ink);
   --color-chip: var(--chip);
   --color-ok: var(--ok);
@@ -43,29 +60,60 @@
   --color-warn-bg: var(--warn-bg);
   --color-bad: var(--bad);
   --color-bad-bg: var(--bad-bg);
-  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
-  --font-display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-display: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-body {
-  background: var(--bg);
-  color: var(--ink);
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    font-feature-settings: "cv11", "ss01";
+  }
+  h1, h2, h3 { letter-spacing: -0.011em; }
+  /* Tables: header row in semibold grey, hairline row dividers, soft hover. */
+  table { border-collapse: collapse; }
+  thead th { font-weight: 600; color: var(--ink-2); font-size: 12px; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th, td { padding-right: 14px; }
+  th:last-child, td:last-child { padding-right: 0; }
+  tbody tr { transition: background-color 0.12s; }
+  tbody tr:hover { background: var(--chip); }
+  a { text-underline-offset: 2px; }
 }
 
 .num { font-variant-numeric: tabular-nums; }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-card); }
+
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  border-radius: 8px; padding: 8px 14px; font-weight: 500; font-size: 14px; cursor: pointer;
-  background: var(--accent); color: var(--accent-ink); border: 1px solid transparent;
+  min-height: 32px; border-radius: 6px; padding: 5px 12px;
+  font-weight: 600; font-size: 14px; line-height: 20px; cursor: pointer; white-space: nowrap;
+  background: var(--accent); color: var(--accent-ink); border: 0; box-shadow: var(--shadow-btn);
+  transition: background-color 0.12s, box-shadow 0.12s;
 }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn-ghost { background: transparent; color: var(--ink); border-color: var(--line); }
-.btn-danger { background: var(--bad); color: var(--surface); }
+.btn:hover:not(:disabled) { background: var(--accent-hover); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-ghost { background: var(--surface); color: var(--ink); box-shadow: var(--ring-ghost); }
+.btn-ghost:hover:not(:disabled) { background: var(--chip); }
+.btn-danger { background: var(--bad); color: #fff; }
+.btn-danger:hover:not(:disabled) { background: var(--bad); filter: brightness(0.92); }
+
 .input {
-  width: 100%; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
-  border-radius: 8px; padding: 7px 10px; font-size: 14px;
+  width: 100%; border: 0; background: var(--surface); color: var(--ink);
+  border-radius: 6px; padding: 6px 10px; font-size: 14px; line-height: 20px;
+  box-shadow: var(--ring-ghost); transition: box-shadow 0.12s;
 }
-.label { font-size: 12px; color: var(--muted); font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; text-transform: uppercase; letter-spacing: 0.05em; }
+.input:focus { outline: none; box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
+
+.label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+
+/* Status badge: small, square-ish, soft background. */
+.badge {
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; line-height: 18px;
+}
+
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
