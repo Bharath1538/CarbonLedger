@@ -4,15 +4,17 @@ import path from "node:path";
 import { db, log, UPLOAD_DIR } from "../db";
 import { detectKind, parsePack, PackError, FILE_KINDS, type FileKind, type Pack } from "./parse";
 import { computeMonth, detectIssues, type MonthResult, type Resolution } from "./engine";
-import { excelToCsv, isExcel, parseCsv } from "./csv";
+import { excelToCsv, isExcel, parseCsv, toCsv } from "./csv";
+import { CERT_COLUMNS, type CertRow } from "./pdfcert";
 
 export interface IncomingFile { filename: string; content: Buffer }
 
 export interface PackRow { id: number; mill_id: number; month: string; data_json: string; created_at: string }
 export interface FileRow { id: number; pack_id: number; kind: FileKind; filename: string; sha256: string; rows: number; uploaded_at: string }
 
-/** Parse, hash and store a month-end data pack (the five exports). */
-export function importPack(millId: number, incoming: IncomingFile[], actor = "mill") {
+/** Parse, hash and store a month-end data pack (the five exports).
+ * pdfCerts: lab certificates read from PDFs and confirmed by the mill; they replace the lab-certificate export. */
+export function importPack(millId: number, incoming: IncomingFile[], actor = "mill", pdfCerts?: { rows: CertRow[]; pdfs: IncomingFile[] }) {
   const byKind: Partial<Record<FileKind, { file: IncomingFile; text: string }>> = {};
   const unknown: string[] = [];
   for (const f of incoming) {
@@ -29,6 +31,11 @@ export function importPack(millId: number, incoming: IncomingFile[], actor = "mi
   if (unknown.length) {
     throw new PackError(`Could not recognise ${unknown.join(", ")}. Expected the 5 exports: ${FILE_KINDS.map((k) => k.label).join(", ")}.`);
   }
+  if (pdfCerts) {
+    if (byKind.lab_certificates) throw new PackError("Lab certificates came both as an export and as PDFs; upload one or the other");
+    const text = toCsv([...CERT_COLUMNS], pdfCerts.rows.map((r) => CERT_COLUMNS.map((c) => r[c])));
+    byKind.lab_certificates = { file: { filename: "lab_certificates_confirmed_from_pdf.csv", content: Buffer.from(text, "utf8") }, text };
+  }
   const pack = parsePack(Object.fromEntries(Object.entries(byKind).map(([k, v]) => [k, v!.text])) as Partial<Record<FileKind, string>>);
 
   const d = db();
@@ -40,14 +47,17 @@ export function importPack(millId: number, incoming: IncomingFile[], actor = "mi
     d.prepare("INSERT INTO datapacks (mill_id, month, data_json, created_at) VALUES (?, ?, ?, ?)")
       .run(millId, pack.month, JSON.stringify(pack), now).lastInsertRowid,
   );
-  for (const [kind, v] of Object.entries(byKind)) {
-    const sha256 = crypto.createHash("sha256").update(v!.file.content).digest("hex");
-    const safe = path.basename(v!.file.filename).replace(/[^\w.\-]/g, "_");
+  const store = (kind: string, file: IncomingFile, rows: number) => {
+    const sha256 = crypto.createHash("sha256").update(file.content).digest("hex");
+    const safe = path.basename(file.filename).replace(/[^\w.\-]/g, "_");
     const storedAs = `${sha256.slice(0, 16)}-${safe}`;
-    fs.writeFileSync(path.join(UPLOAD_DIR, storedAs), v!.file.content);
+    fs.writeFileSync(path.join(UPLOAD_DIR, storedAs), file.content);
     d.prepare("INSERT INTO pack_files (pack_id, kind, filename, stored_as, sha256, rows, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(packId, kind, safe, storedAs, sha256, parseCsv(v!.text).length, now);
-  }
+      .run(packId, kind, safe, storedAs, sha256, rows, now);
+  };
+  for (const [kind, v] of Object.entries(byKind)) store(kind, v!.file, parseCsv(v!.text).length);
+  for (const pdf of pdfCerts?.pdfs ?? []) store("lab_certificate_pdf", pdf, pdfCerts!.rows.filter((r) => r.Source_PDF === pdf.filename).length);
+  if (pdfCerts) log(actor, `${pdfCerts.rows.length} lab certificate(s) read from ${pdfCerts.pdfs.length} PDF(s) by an LLM (Groq); every value confirmed by the mill before import.`);
   const result = refreshMonth(packId);
   log(actor, `Imported ${pack.month} data pack: ${pack.receipts.length} goods receipts, ${pack.certs.length} lab certificates, ${pack.meter.length} meter days. ${result.openBlocking} issue(s) to resolve.`);
   return { packId, month: pack.month, result };

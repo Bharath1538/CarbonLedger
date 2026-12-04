@@ -11,6 +11,7 @@ Real data only counts once an **EU-accredited verifier** has checked it, and bui
 
 **CarbonLedger takes the month-end exports a mill already produces and turns them into a verifier-ready CBAM carbon mass balance:**
 1. **Import** five CSV or Excel (.xlsx/.xls) exports: ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals and production log. Each file is recognised by its columns and fingerprinted with SHA-256.
+   Lab certificates can also come as **PDFs**: the app extracts each PDF's text and an LLM on Groq (`openai/gpt-oss-120b`, strict JSON output) reads the certificate values, converting dry-basis carbon to as-received where needed; the mill then checks every value on screen before import. Text-based PDFs only: scanned certificates are flagged for manual entry. The PDFs are stored with their SHA-256, the confirmed values become the lab-certificate rows, and the audit log records that the mill confirmed them. Needs `GROQ_API_KEY` in `.env.local`; without it the mill types the values in.
 2. **Reconcile:** consumption = receipts + opening stock − closing stock, with units normalised (t, MT, kg, Nm³).
 3. **Flag what a verifier would reject:**
    - duplicate weighbridge tickets
@@ -77,7 +78,7 @@ Screens:
 - `/importer`: savings, invoice, payments and receipts
 - `/provider`: our view (cash collected, Stripe fee, net settled, balance)
 
-Sample exports (all demo data) are in `sample-data/`; regenerate them with `npm run sample-data`. Excel copies of December are in `sample-data/2026-12-excel/`; `npx tsx scripts/check-excel.ts sample-data/2026-12-excel` re-creates them and checks that Excel and CSV import identically.
+Sample exports (all demo data) are in `sample-data/`; regenerate them with `npm run sample-data`. Excel copies of December are in `sample-data/2026-12-excel/`; `npx tsx scripts/check-excel.ts sample-data/2026-12-excel` re-creates them and checks that Excel and CSV import identically. December lab certificates as PDFs are in `sample-data/2026-12-pdf/` (upload them with the other four December CSVs); `npx tsx scripts/check-pdf-certs.ts` checks the confirmed-PDF import path without calling Groq.
 
 Start the demo over at any time with `npm run setup -- --reset`. This creates a fresh importer and subscription in Stripe.
 

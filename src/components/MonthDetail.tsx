@@ -20,6 +20,7 @@ const FILE_LABEL: Record<string, string> = {
   lab_certificates: "Lab certificates",
   gas_meter_daily: "Gas meter (historian)",
   production_log: "Production log",
+  lab_certificate_pdf: "Lab certificate (PDF)",
 };
 const when = (iso: string) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 

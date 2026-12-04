@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppState, postJson } from "@/components/useAppState";
 import { PageHead, StatusPill, SetupNeeded, t } from "@/components/ui";
 import MonthDetail, { MonthStatus } from "@/components/MonthDetail";
+import CertReview from "@/components/CertReview";
+import type { CertRow } from "@/lib/datapack/pdfcert";
 
 const SAMPLE_FILES = ["goods_receipts", "stock_statement", "lab_certificates", "gas_meter_daily", "production_log"].map(
   (k) => `kaveri_${k}_2026-12.csv`,
@@ -13,6 +15,7 @@ export default function MillPage() {
   const { state, refresh } = useAppState();
   const [selected, setSelected] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [certs, setCerts] = useState<CertRow[] | null>(null); // values read from PDFs, awaiting the mill's check
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [ship, setShip] = useState({ code: "KS-2203", month: "", tonnes: "800" });
@@ -20,6 +23,7 @@ export default function MillPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const months = useMemo(() => state?.months ?? [], [state?.months]);
+  const pdfs = useMemo(() => files.filter((f) => /\.pdf$/i.test(f.name)), [files]);
   useEffect(() => {
     if (!selected && months.length) setSelected(months.find((m) => !m.ready && m.see != null)?.month ?? months[0].month);
   }, [months, selected]);
@@ -33,9 +37,20 @@ export default function MillPage() {
     try {
       let res: Response;
       if (sample) res = await fetch("/api/datapacks/sample", { method: "POST" });
-      else {
+      else if (pdfs.length && !certs) {
+        // Step 1: the PDFs are read automatically (Groq); the mill checks the values before anything is imported.
+        const fd = new FormData();
+        pdfs.forEach((f) => fd.append("files", f));
+        res = await fetch("/api/datapacks/extract", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        setCerts(data.rows);
+        setImportMsg({ ok: true, text: `Read ${data.rows.length} certificate(s) from ${pdfs.length} PDF(s). Check them below, then import.` });
+        return;
+      } else {
         const fd = new FormData();
         files.forEach((f) => fd.append("files", f));
+        if (certs) fd.append("labCerts", JSON.stringify(certs));
         res = await fetch("/api/datapacks", { method: "POST", body: fd });
       }
       const data = await res.json();
@@ -43,6 +58,7 @@ export default function MillPage() {
       setImportMsg({ ok: true, text: `${data.month} imported: ${data.openIssues} issue(s) found.` });
       setSelected(data.month);
       setFiles([]);
+      setCerts(null);
       if (fileRef.current) fileRef.current.value = "";
       refresh();
     } catch (e) {
@@ -91,16 +107,21 @@ export default function MillPage() {
         <h2 className="font-display text-lg font-bold">Import a month-end data pack</h2>
         <p className="mt-1 text-sm text-ink-2">
           Five exports (CSV or Excel): ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals, production log.
+          Lab certificates can also be PDFs: they are read automatically and you confirm every value before import.
           File names don&apos;t matter; each file is recognised by its columns and stored with a SHA-256 fingerprint.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <input ref={fileRef} id="pack-files" type="file" multiple accept=".csv,text/csv,.xlsx,.xls" className="text-sm" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+          <input ref={fileRef} id="pack-files" type="file" multiple accept=".csv,text/csv,.xlsx,.xls,.pdf,application/pdf" className="text-sm" onChange={(e) => { setFiles(Array.from(e.target.files ?? [])); setCerts(null); }} />
           <button className="btn" disabled={busy || files.length === 0} onClick={() => upload(false)}>
-            {busy ? "Importing…" : `Import ${files.length || ""} file${files.length === 1 ? "" : "s"}`}
+            {busy ? (pdfs.length && !certs ? "Reading PDFs…" : "Importing…")
+              : pdfs.length && !certs ? `Read ${pdfs.length} PDF${pdfs.length === 1 ? "" : "s"}`
+              : certs ? "Confirm values and import"
+              : `Import ${files.length || ""} file${files.length === 1 ? "" : "s"}`}
           </button>
           <button className="btn btn-ghost" disabled={busy} onClick={() => upload(true)}>Import sample December pack</button>
         </div>
         {importMsg ? <p className={`mt-2 text-sm ${importMsg.ok ? "text-ok" : "text-bad"}`}>{importMsg.text}</p> : null}
+        {certs ? <CertReview rows={certs} pdfs={pdfs} onChange={setCerts} /> : null}
         <p className="mt-3 text-xs text-muted">
           Sample December exports (demo data):{" "}
           {SAMPLE_FILES.map((f, i) => (

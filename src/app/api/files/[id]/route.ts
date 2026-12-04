@@ -7,8 +7,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const f = storedFile(Number(id));
   if (!f || !fs.existsSync(f.path)) return new Response("Not found", { status: 404 });
-  // Excel can't be shown in the browser, so it downloads; CSV still opens inline.
-  const type = isExcel(f.filename) ? "application/octet-stream" : "text/csv; charset=utf-8";
+  // Excel can't be shown in the browser, so it downloads; CSV and PDF open inline.
+  const pdf = /\.pdf$/i.test(f.filename);
+  const type = isExcel(f.filename) ? "application/octet-stream" : pdf ? "application/pdf" : "text/csv; charset=utf-8";
   const disposition = isExcel(f.filename) ? "attachment" : "inline";
   return new Response(fs.readFileSync(f.path), {
     headers: { "Content-Type": type, "Content-Disposition": `${disposition}; filename="${f.filename}"` },
