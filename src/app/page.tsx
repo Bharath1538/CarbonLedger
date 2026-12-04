@@ -8,7 +8,7 @@ export default function Overview() {
   const { state } = useAppState();
   if (state && !state.ready) return <SetupNeeded />;
   const r = state?.rule;
-  const nov = state?.activity.find((a) => a.month === "2026-11");
+  const nov = state?.months.find((m) => m.month === "2026-11");
 
   return (
     <div className="flex flex-col gap-6">
@@ -20,7 +20,7 @@ export default function Overview() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Stat label="EU default, India CN 7208" value={r ? `${t(r.defaultValue, 2)} t` : "…"} sub={r ? `${t(r.default_with_markup_2026, 2)} t with 2026 mark-up (+10%)` : ""} />
         <Stat label="CBAM cost on defaults" value={r ? `${money(r.cost_per_tonne_default_2026)}/t` : "…"} sub="2026, after free-allocation deduction" />
-        <Stat label="This mill, verified data" value={nov ? `${t(nov.see, 2)} t` : "…"} sub="CO₂e per tonne, direct emissions only" />
+        <Stat label="This mill, mass balance" value={nov?.see != null ? `${t(nov.see, 2)} t` : "…"} sub="CO₂e per tonne, Nov 2026, direct only" />
         <Stat label="Our fee" value="€0.60/t" sub="per verified tonne, €0.40 above 5,000 t" />
       </div>
 
@@ -28,8 +28,8 @@ export default function Overview() {
         <h2 className="font-display text-lg font-bold">The trust rule</h2>
         <ol className="mt-3 grid gap-3 sm:grid-cols-4">
           {[
-            ["Mill", "Records monthly fuel, gas, limestone and output, each with the source document. Every file is hashed."],
-            ["Verifier", "Checks every number against its document. Can't approve while a document is missing."],
+            ["Mill", "Uploads the month-end exports it already has: ERP receipts, stock survey, lab certificates, gas meter, production. We flag data gaps and build the carbon mass balance."],
+            ["Verifier", "Traces each number to the uploaded rows and reviews the mill's gap-filling decisions. Can't approve while an issue is open."],
             ["Stripe meter", "Approval sends a tonnes_verified meter event. Rejection sends nothing."],
             ["Importer", "Prepays a €5,000 commitment by card. Verified tonnes draw down that credit on the invoice."],
           ].map(([h, p], i) => (
@@ -45,7 +45,7 @@ export default function Overview() {
 
       <div className="grid gap-3 sm:grid-cols-3">
         {[
-          { href: "/mill", title: "Mill", who: "Kaveri Steel · Jamshedpur, India", what: "Enter a month, attach bills, submit shipments" },
+          { href: "/mill", title: "Mill", who: "Kaveri Steel · Jamshedpur, India", what: "Upload month-end exports, fix data gaps, submit shipments" },
           { href: "/verifier", title: "Verifier", who: "Accredited CBAM auditor", what: "Trace numbers to documents, approve or reject" },
           { href: "/importer", title: "Importer", who: "Rheinstahl Handel · Hamburg, Germany", what: "Pay commitment, see savings, invoice and report" },
         ].map((c) => (
@@ -57,7 +57,7 @@ export default function Overview() {
         ))}
       </div>
       <p className="text-xs text-muted">
-        Demo company names are fictional. Emission factors are IPCC 2006 defaults. Real CBAM steel monitoring uses a mass balance, so this is a simplification.
+        Demo company names and all plant data are fictional (synthetic exports in sample-data/). The mass balance is at installation level; per-process attribution and waste-gas rules are not modelled.
       </p>
     </div>
   );

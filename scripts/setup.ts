@@ -2,18 +2,22 @@
  * One-time setup: creates the Stripe sandbox objects and seeds the local database.
  *
  *   npm run setup           # create anything missing, keep existing data
- *   npm run setup -- --reset  # wipe local DB + uploads and start the demo fresh
+ *   npm run setup -- --reset  # clear demo data + uploads and start the demo fresh
+ *
+ * Demo data: Kaveri Steel's October pack (blocked: stock survey missing) and November pack
+ * (two data issues, resolved) are imported from the synthetic generator. December is uploaded live.
  *
  * Stripe objects created (sandbox only):
  *   Billing Meter "tonnes_verified" (sum) -> metered, graduated tiered EUR price
  *   Customer (German importer, address outside India) -> subscription (send_invoice, net 30)
  */
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { db, DATA_DIR, UPLOAD_DIR, getSetting, setSetting, log } from "../src/lib/db";
 import { stripe, METER_EVENT_NAME } from "../src/lib/stripe";
-import { PRICING, seePerTonne } from "../src/lib/cbam";
+import { PRICING } from "../src/lib/cbam";
+import { generatePack, type Scenario } from "../src/lib/datapack/generate";
+import { importPack, resolveIssue } from "../src/lib/datapack/store";
 
 const RESET = process.argv.includes("--reset");
 const PRICE_LOOKUP_KEY = "cbam_verified_tonnes_eur_v1";
@@ -78,19 +82,22 @@ async function createImporterInStripe(priceId: string) {
   return { customerId: customer.id, subscriptionId: sub.id };
 }
 
-function writeEvidence(activityId: number, kind: string, filename: string, body: string) {
-  const content = `DEMO DOCUMENT - NOT A REAL INVOICE\n${body}\n`;
-  const sha256 = crypto.createHash("sha256").update(content).digest("hex");
-  const storedAs = `${sha256.slice(0, 16)}-${filename}`;
-  fs.writeFileSync(path.join(UPLOAD_DIR, storedAs), content);
-  db()
-    .prepare("INSERT INTO evidence (activity_id, kind, filename, stored_as, sha256, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(activityId, kind, filename, storedAs, sha256, new Date().toISOString());
+// Notes the mill's data team records when it resolves the November issues (shown to the verifier).
+const SEED_NOTES: Record<string, string> = {
+  DUPLICATE: "Stores confirmed: ERP timed out and the same truck was re-posted.",
+  METER_GAP: "Historian lost comms with NG-MAIN-01; filled per monitoring plan (data-gap procedure).",
+};
+
+function importGenerated(millId: number, month: string, scenario: Scenario) {
+  const files = Object.entries(generatePack(month, scenario)).map(([kind, csv]) => ({
+    filename: `kaveri_${kind}_${month}.csv`,
+    content: Buffer.from(csv, "utf8"),
+  }));
+  return importPack(millId, files, "mill");
 }
 
 function seedDemoData(importer: { customerId: string; subscriptionId: string }) {
   const d = db();
-  const now = new Date().toISOString();
   const importerId = Number(
     d.prepare("INSERT INTO importers (name, city, country, stripe_customer_id, subscription_id) VALUES (?, ?, ?, ?, ?)")
       .run("Rheinstahl Handel GmbH", "Hamburg", "DE", importer.customerId, importer.subscriptionId).lastInsertRowid,
@@ -100,39 +107,29 @@ function seedDemoData(importer: { customerId: string; subscriptionId: string }) 
       .run("Kaveri Steel Ltd", "Jamshedpur", "IN", "7208", "C (BF/BOF)").lastInsertRowid,
   );
 
-  // November: complete evidence. 19,500 tCO2 / 10,000 t = 1.95 t/t.
-  const nov = { coking_coal: 6500, natural_gas: 500, limestone: 1850, production_t: 10000 };
-  const novId = Number(
-    d.prepare("INSERT INTO activity (mill_id, month, coking_coal, natural_gas, limestone, production_t, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(millId, "2026-11", nov.coking_coal, nov.natural_gas, nov.limestone, nov.production_t, now).lastInsertRowid,
-  );
-  writeEvidence(novId, "coal_invoice", "coal-invoice-2026-11.pdf", "Supplier: Demo Coal Co. Coking coal 6,500 t. Nov 2026.");
-  writeEvidence(novId, "gas_invoice", "gas-invoice-2026-11.pdf", "Supplier: Demo Gas Ltd. Natural gas 500 t. Nov 2026.");
-  writeEvidence(novId, "limestone_invoice", "limestone-invoice-2026-11.pdf", "Supplier: Demo Minerals. Limestone 1,850 t. Nov 2026.");
-  writeEvidence(novId, "production_log", "production-log-2026-11.xlsx", "Hot-rolled coil (CN 7208) produced: 10,000 t. Nov 2026.");
+  // October: coking-coal stockyard survey missing -> cannot be calculated or verified.
+  importGenerated(millId, "2026-10", "oct");
+  // November: two data problems, both resolved by the mill with notes -> ready for verification.
+  const nov = importGenerated(millId, "2026-11", "nov");
+  for (const issue of nov.result.issues.filter((i) => i.actions.length)) {
+    resolveIssue(nov.packId, issue.key, issue.actions[0].id, "mill", SEED_NOTES[issue.code] ?? "");
+  }
+  // December is left for the live demo: upload sample-data/2026-12 on the Mill screen.
 
-  // October: gas invoice missing, so the verifier cannot sign it off.
-  const oct = { coking_coal: 5900, natural_gas: 480, limestone: 1700, production_t: 9000 };
-  const octId = Number(
-    d.prepare("INSERT INTO activity (mill_id, month, coking_coal, natural_gas, limestone, production_t, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(millId, "2026-10", oct.coking_coal, oct.natural_gas, oct.limestone, oct.production_t, now).lastInsertRowid,
-  );
-  writeEvidence(octId, "coal_invoice", "coal-invoice-2026-10.pdf", "Supplier: Demo Coal Co. Coking coal 5,900 t. Oct 2026.");
-  writeEvidence(octId, "limestone_invoice", "limestone-invoice-2026-10.pdf", "Supplier: Demo Minerals. Limestone 1,700 t. Oct 2026.");
-  writeEvidence(octId, "production_log", "production-log-2026-10.xlsx", "Hot-rolled coil (CN 7208) produced: 9,000 t. Oct 2026.");
-
+  const monthId = (month: string) => (d.prepare("SELECT id, see FROM months WHERE month = ?").get(month) as { id: number; see: number | null });
   const ship = d.prepare(
-    "INSERT INTO shipments (code, mill_id, importer_id, activity_id, cn_code, tonnes, status, see) VALUES (?, ?, ?, ?, '7208', ?, 'submitted', ?)",
+    "INSERT INTO shipments (code, mill_id, importer_id, month_id, cn_code, tonnes, status, see) VALUES (?, ?, ?, ?, '7208', ?, 'submitted', ?)",
   );
-  ship.run("KS-2201", millId, importerId, novId, 1000, seePerTonne(nov));
-  ship.run("KS-2202", millId, importerId, octId, 400, seePerTonne(oct));
+  const novM = monthId("2026-11"), octM = monthId("2026-10");
+  ship.run("KS-2201", millId, importerId, novM.id, 1000, novM.see);
+  ship.run("KS-2202", millId, importerId, octM.id, 400, octM.see);
   log("system", "Demo data seeded: Kaveri Steel (IN) -> Rheinstahl Handel (DE)");
 }
 
 async function main() {
   if (RESET) {
     // Clear demo rows in place (works while the app is running), keep meter/price settings.
-    db().exec("DELETE FROM shipments; DELETE FROM evidence; DELETE FROM activity; DELETE FROM mills; DELETE FROM importers; DELETE FROM webhook_events; DELETE FROM app_log;");
+    db().exec("DELETE FROM shipments; DELETE FROM resolutions; DELETE FROM pack_files; DELETE FROM months; DELETE FROM datapacks; DELETE FROM mills; DELETE FROM importers; DELETE FROM webhook_events; DELETE FROM app_log;");
     for (const f of fs.readdirSync(UPLOAD_DIR)) fs.rmSync(path.join(UPLOAD_DIR, f), { force: true });
     console.log(`Reset: demo data and uploads in ${DATA_DIR} cleared. A new importer + subscription will be created in Stripe.`);
   }

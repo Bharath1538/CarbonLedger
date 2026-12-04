@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { packByMonth, resolveIssue, ResolveError } from "@/lib/datapack/store";
+
+const Body = z.object({
+  key: z.string().min(3),
+  action: z.string().min(2),
+  note: z.string().trim().max(300).default(""),
+});
+
+// Mill records a decision on a data issue. Every decision is kept for the verifier.
+export async function POST(req: Request, { params }: { params: Promise<{ month: string }> }) {
+  const { month } = await params;
+  const parsed = Body.safeParse(await req.json().catch(() => ({})));
+  if (!parsed.success) return NextResponse.json({ error: "Invalid decision" }, { status: 400 });
+  const pack = packByMonth(month);
+  if (!pack) return NextResponse.json({ error: `No data pack for ${month}` }, { status: 404 });
+  try {
+    const result = resolveIssue(pack.id, parsed.data.key, parsed.data.action, "mill", parsed.data.note);
+    return NextResponse.json({ ok: true, ready: result.ready, openIssues: result.openBlocking });
+  } catch (err) {
+    if (err instanceof ResolveError) return NextResponse.json({ error: err.message }, { status: 409 });
+    throw err;
+  }
+}

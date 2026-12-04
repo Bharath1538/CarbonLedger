@@ -10,7 +10,8 @@
     "setup": "node --env-file=.env.local --import tsx scripts/setup.ts",
     "typecheck": "tsc --noEmit",
     "webhooks": "node --env-file=.env.local scripts/webhooks.mjs",
-    "demo": "concurrently -k -n app,stripe -c blue,magenta \"npm:dev\" \"npm:webhooks\""
+    "demo": "concurrently -k -n app,stripe -c blue,magenta \"npm:dev\" \"npm:webhooks\"",
+    "sample-data": "tsx scripts/generate-sample.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

@@ -9,8 +9,7 @@
 // - CBAM factor 97.5% / 95% / 90% (EU guidance No. 4, Table 2-1). CSCF taken as 1.0 (preliminary).
 // - Certificate price EUR 75.36 (Q1 2026).
 //
-// Emission factors are IPCC 2006 defaults. Real CBAM steel monitoring uses a mass balance
-// under the EU Monitoring Regulation; this source-stream calculation is a demo simplification.
+// The mill's actual emissions come from the carbon mass balance in src/lib/datapack/engine.ts.
 
 export type Year = 2026 | 2027 | 2028;
 
@@ -26,35 +25,6 @@ export const RULE_7208_INDIA = {
 
 export const CBAM_FACTOR: Record<Year, number> = { 2026: 0.975, 2027: 0.95, 2028: 0.9 };
 export const CERT_PRICE_EUR = 75.36;
-
-// tCO2 released per unit of each source stream.
-export const SOURCE_STREAMS = {
-  coking_coal: { label: "Coking coal", unit: "t", factor: 0.0282 * 94.6, note: "NCV 28.2 TJ/Gg × 94.6 tCO2/TJ (IPCC 2006)" },
-  natural_gas: { label: "Natural gas", unit: "t", factor: 0.048 * 56.1, note: "NCV 48.0 TJ/Gg × 56.1 tCO2/TJ (IPCC 2006)" },
-  limestone: { label: "Limestone (flux)", unit: "t", factor: 0.44, note: "0.440 tCO2/t CaCO3 (IPCC 2006)" },
-} as const;
-
-export type StreamKey = keyof typeof SOURCE_STREAMS;
-
-export interface ActivityInput {
-  coking_coal: number;
-  natural_gas: number;
-  limestone: number;
-  production_t: number;
-}
-
-export function directEmissions(a: ActivityInput): number {
-  return (Object.keys(SOURCE_STREAMS) as StreamKey[]).reduce(
-    (sum, k) => sum + (a[k] || 0) * SOURCE_STREAMS[k].factor,
-    0,
-  );
-}
-
-/** Specific embedded emissions, tCO2e per tonne of product (direct only for steel). */
-export function seePerTonne(a: ActivityInput): number {
-  if (!a.production_t) return 0;
-  return directEmissions(a) / a.production_t;
-}
 
 export function defaultWithMarkup(year: Year = 2026): number {
   return RULE_7208_INDIA.defaultValue * (1 + RULE_7208_INDIA.markup[year]);

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { db, log, missingEvidence } from "@/lib/db";
+import { db, log } from "@/lib/db";
 import { stripe, METER_EVENT_NAME } from "@/lib/stripe";
-import type { ImporterRow, ShipmentRow } from "@/lib/queries";
+import { computeForPack } from "@/lib/datapack/store";
+import type { ImporterRow, MonthRow, ShipmentRow } from "@/lib/queries";
 
-// THE TRUST RULE: a meter event (= something billable) is only ever created here,
-// after the verifier approves, and only if every required document is on file.
+// THE TRUST RULE: a meter event (= something billable) is only ever created here, after the
+// verifier approves, and only if the month's data has no open blocking issue and passes its checks.
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const d = db();
@@ -13,9 +14,11 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   if (s.status !== "submitted") {
     return NextResponse.json({ error: `${s.code} is already ${s.status}` }, { status: 409 });
   }
-  const missing = missingEvidence(s.activity_id);
-  if (missing.length) {
-    return NextResponse.json({ error: `Cannot verify ${s.code}: missing ${missing.join(", ")}` }, { status: 422 });
+  const month = d.prepare("SELECT * FROM months WHERE id = ?").get(s.month_id) as MonthRow;
+  const { result } = computeForPack(month.pack_id); // recompute now; never trust a cached flag
+  if (!result.ready || result.see == null) {
+    const why = result.issues.filter((i) => i.severity === "blocking" && !i.resolution).map((i) => i.title);
+    return NextResponse.json({ error: `Cannot verify ${s.code}: ${month.month} data is not ready (${why[0] ?? "checks failing"})` }, { status: 422 });
   }
   const importer = d.prepare("SELECT * FROM importers WHERE id = ?").get(s.importer_id) as ImporterRow;
 
@@ -33,8 +36,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: `Meter event failed: ${message}` }, { status: 502 });
   }
 
-  d.prepare("UPDATE shipments SET status = 'verified', meter_event_identifier = ?, decided_at = ?, verifier_note = ? WHERE id = ?")
-    .run(identifier, new Date().toISOString(), "All source documents traced and consistent.", s.id);
-  log("verifier", `Approved ${s.code}. Meter event sent: ${Math.round(s.tonnes)} verified tonnes`);
+  d.prepare("UPDATE shipments SET status = 'verified', see = ?, meter_event_identifier = ?, decided_at = ?, verifier_note = ? WHERE id = ?")
+    .run(result.see, identifier, new Date().toISOString(), `Mass balance for ${month.month} traced to source exports; ${result.issues.filter((i) => i.resolution).length} mill decision(s) reviewed.`, s.id);
+  log("verifier", `Approved ${s.code} at ${result.see.toFixed(3)} t CO₂e/t. Meter event sent: ${Math.round(s.tonnes)} verified tonnes`);
   return NextResponse.json({ ok: true, identifier });
 }

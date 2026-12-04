@@ -7,11 +7,34 @@ Built for the Stripe "Make it Count" hackathon (Track 1: usage-based billing). S
 ## The problem
 Since 1 Jan 2026 the EU charges a carbon price (CBAM) on imported steel, aluminium, cement, fertilisers, hydrogen and electricity. If the foreign mill can't prove its real emissions, the EU importer must use the EU's **default value plus a mark-up**. For Indian hot-rolled steel (CN 7208) that comes to about **€254 per tonne** in 2026, and it rises every year.
 
-Real data only counts once an **EU-accredited verifier** has checked it. CarbonLedger turns a mill's bills and production logs into a per-product emissions figure with an evidence trail the verifier can check, then bills the importer only for tonnes the verifier approved.
+Real data only counts once an **EU-accredited verifier** has checked it, and building that data is the hard part. A steel mill's carbon sits in hundreds of goods receipts, stockyard surveys, lab certificates, meter logs and production records, in mixed units and with gaps.
+
+**CarbonLedger takes the month-end exports a mill already produces and turns them into a verifier-ready CBAM carbon mass balance:**
+1. **Import** five CSV exports: ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals and production log. Each file is recognised by its columns and fingerprinted with SHA-256.
+2. **Reconcile:** consumption = receipts + opening stock − closing stock, with units normalised (t, MT, kg, Nm³).
+3. **Flag what a verifier would reject:**
+   - duplicate weighbridge tickets
+   - kilograms typed into a tonnes field
+   - an unweighed truck
+   - a lot with no lab analysis
+   - a gas-meter outage
+   - a missing stock survey
+   - meter vs supplier invoice outside ±2%
+4. **Fill gaps the EU way** (Guidance No. 3 §4.10.3, conservative estimates):
+   - standard value for a missing analysis
+   - average load + 1σ for an unweighed truck
+   - average flow + 1σ for a failed meter
+
+   Every decision is recorded with who made it, when and why.
+5. **Mass balance** (EU method for iron and steel, Guidance No. 5d): CO₂ = 44/12 × (carbon in − carbon out). Every number links back to the rows that produced it.
+6. **Verify and bill:** the verifier reviews the balance and the decisions, then approves. Only then is a Stripe meter event created, and the importer pays per verified tonne.
 
 ## The trust rule
 **No verifier sign-off → no meter event → no charge.**
-The only code path that creates a Stripe meter event is `POST /api/shipments/:id/verify`. It refuses to run if any required document is missing, and it uses an idempotent `identifier`, so a retry never bills twice.
+The only code path that creates a Stripe meter event is `POST /api/shipments/:id/verify`.
+- It recomputes the month and refuses if any blocking data issue is open or a cross-check fails.
+- It uses an idempotent `identifier`, so a retry never bills twice.
+- Once a month has a verified shipment, its data and decisions are locked.
 
 ## Stripe products used
 | Product | Use |
@@ -48,21 +71,31 @@ Then start the app **and** the Stripe listener together (recommended, so webhook
 npm run demo                      # = npm run dev + npm run webhooks, in one terminal
 ```
 
-Screens: `/mill`, `/verifier`, `/importer` (payments + receipts) and `/provider` (our view: cash collected, Stripe fee, net settled, balance).
+Screens:
+- `/mill`: import data packs, resolve issues, view the mass balance
+- `/verifier`: review and approve
+- `/importer`: savings, invoice, payments and receipts
+- `/provider`: our view (cash collected, Stripe fee, net settled, balance)
+
+Sample exports (all demo data) are in `sample-data/`; regenerate them with `npm run sample-data`.
 
 Start the demo over at any time with `npm run setup -- --reset`. This creates a fresh importer and subscription in Stripe.
 
-## Demo script (3 minutes)
-1. **Overview:** €254/t on default values versus this mill's verified 1.95 t CO₂e/t.
-2. **Mill:** November has all 4 documents; October is missing its gas invoice. Optionally add December with uploads and watch the hash appear.
+## Demo script (4 minutes)
+1. **Overview:** EU default 4.71 t CO₂e/t (€254/t) versus this mill's mass balance (about 2.65 t/t).
+2. **Mill:**
+   - Upload the five December exports from `sample-data/2026-12/`. **5 issues** appear, and the gas meter is −9.4% against the supplier invoice.
+   - Resolve them one by one: exclude the duplicate, correct kg→t, estimate the unweighed truck, use the conservative carbon value for the PCI lot, fill the meter gap.
+   - The month turns **Ready**, the meter check goes to +0.5%, and the result is 2.686 t/t.
+   - Click "Coking coal" to show the source rows and the lab certificates behind the number.
 3. **Verifier:**
-   - **KS-2202** (October): Approve is blocked because a document is missing, so reject it with a reason. Nothing is billed.
-   - **KS-2201** (November): approve it. A meter event for 1,000 t goes to Stripe.
+   - **KS-2202** (October): blocked, because the coking-coal stock survey is missing and consumption can't be determined. Reject it. Nothing is billed.
+   - **KS-2201** (November): review the mill's two decisions, then approve. A meter event for 1,000 t goes to Stripe.
 4. **Importer:**
    - Pay €5,000 with test card `4242 4242 4242 4242`. Watch `checkout.session.completed` and the credit grant arrive in the webhook panel.
    - The invoice preview shows 1,000 t × €0.60 = €600, covered by credit.
    - **Close billing period now (demo):** the invoice is finalised, `invoice.paid` arrives and the CBAM report unlocks.
-5. **Pitch:** €0.60 per tonne for about €208 per tonne saved.
+5. **Pitch:** €0.60 per tonne for about €155 per tonne saved (4.71 → 2.65 t/t at €75.36).
 
 ## How the numbers are calculated
 - `src/lib/cbam.ts` holds every constant, with its source.
@@ -72,25 +105,32 @@ Start the demo over at any time with `npm run setup -- --reset`. This creates a 
 - **CBAM factor:** 97.5% / 95% / 90%. Certificate price €75.36 (Q1 2026).
 - **Steel counts direct emissions only** (Annex II of the CBAM Regulation). Electricity is not counted.
 - **Cost with default values** = (default × (1 + mark-up) − CBAM factor × benchmark) × price. This is the formula in EU Guidance No. 4.
+- **Mill emissions:** carbon mass balance in `src/lib/datapack/engine.ts`.
 - **Simplifications** (be upfront about these in the pitch):
-  - Emission factors are IPCC 2006 defaults, and the calculation multiplies each source stream by its factor. Real CBAM steel monitoring uses a mass balance under the EU Monitoring Regulation.
-  - The "verified cost" reuses the Column B benchmark. With actual data the EU uses process-step benchmarks.
-  - Real verification is done yearly for each installation. The demo signs off per shipment.
-- Company names are fictional, and the demo documents are labelled as such.
+  - **Plant data is synthetic** (`src/lib/datapack/generate.ts`, labelled DEMO). Carbon contents are plausible ranges, not measurements.
+  - **The mass balance is at installation level.** All emissions are attributed to hot-rolled coil. Per-process attribution (sinter → BF → BOF → rolling) and the EU's waste-gas rules are not modelled.
+  - **Data comes in as CSV and Excel exports,** with no live ERP or historian connection.
+  - **The "verified cost" reuses the Column B benchmark.** With actual data the EU uses process-step benchmarks.
+  - **Real verification is done yearly for each installation.** The demo signs off per shipment against that month's data.
+- **Company names are fictional.**
 
 ## Sources
 - EU default values spreadsheet: https://taxation-customs.ec.europa.eu/document/download/1c05d211-80cb-4aaa-8ef0-e08005a95d7e_en?filename=DV%20correcting%20act_final%20update_06.08.xlsx
 - EU CBAM benchmarks spreadsheet: https://taxation-customs.ec.europa.eu/document/download/9877523c-2a02-4926-a211-aefae7cf6d0d_en?filename=CBAM%20Benchmarks_20260206.xlsx
 - Guidance No. 4 (free allocation adjustment, CBAM factor, mark-up example): https://taxation-customs.ec.europa.eu/document/download/3aa2c730-4f1b-4524-8f71-d9cfe4880ac7_en?filename=Guidance%20No.%204%20-%20CBAM%20calculation%20of%20the%20free%20allocation%20adjustment%20to%20the%20number%20of%20CBAM%20certificates%20to%20be%20surrendered.pdf
 - Guidance No. 1 (roles, data flow, verification): https://taxation-customs.ec.europa.eu/system/files/2026-08/Guidance%20No.%201%20-%20Introduction%20to%20CBAM%20concepts.pdf
-- Guidance No. 2 (non-EU operators): https://taxation-customs.ec.europa.eu/document/download/91e1056c-4524-4705-aaa7-e25c1439a87a_en?filename=Guidance%20No.%202%20-%20Quick%20guide%20for%20non-EU%20operators%20on%20CBAM%20implementation.pdf
+- Guidance No. 2 (non-EU operators: monitoring plan, purchase records + stock, lab analyses): https://taxation-customs.ec.europa.eu/document/download/91e1056c-4524-4705-aaa7-e25c1439a87a_en?filename=Guidance%20No.%202%20-%20Quick%20guide%20for%20non-EU%20operators%20on%20CBAM%20implementation.pdf
+- Guidance No. 3 (calculation methods; §4.10.3 conservative data-gap filling): https://taxation-customs.ec.europa.eu/document/download/29b9eec7-1a4b-4eb6-ab85-96a0c9e35fd0_en?filename=Guidance%20No.%203%20-%20CBAM%20methods%20for%20the%20calculation%20of%20emissions%20embedded%20in%20goods.pdf
+- Guidance No. 5d (iron and steel: mass balance method): https://taxation-customs.ec.europa.eu/document/download/3eb64513-8255-4c71-875a-bd0a8c7ff772_en?filename=Guidance%20No.%205d%20-%20Sector-specific%20guidance%20document%20on%20iron%20and%20steel.pdf
 
 ## Project layout
 ```
-scripts/setup.ts            Stripe objects + demo seed (npm run setup)
-src/lib/cbam.ts             calculator and sourced constants
-src/lib/db.ts               SQLite schema (data/carbonledger.db, gitignored)
-src/app/api/...             activity, shipments, verify/reject, checkout, webhook, invoice preview, close-month
-src/app/{mill,verifier,importer}/page.tsx   the three role screens
-src/components/EventsPanel.tsx              live webhook + activity log
+scripts/setup.ts              Stripe objects + demo seed (npm run setup)
+scripts/generate-sample.ts    writes sample-data/ (npm run sample-data)
+src/lib/cbam.ts               CBAM cost constants (sourced)
+src/lib/datapack/             parse exports, detect issues, mass balance, storage
+src/lib/db.ts                 SQLite schema (data/carbonledger.db, gitignored)
+src/app/api/...               datapacks, resolve, shipments, verify/reject, checkout, webhook, invoices, payments
+src/app/{mill,verifier,importer,provider}/page.tsx   role screens
+src/components/MonthDetail.tsx  shared month view (issues, checks, mass balance, sources)
 ```
