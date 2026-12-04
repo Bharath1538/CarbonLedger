@@ -42,11 +42,13 @@ npm run webhooks                  # stripe listen --api-key <your key> --events 
 # copy the whsec_... it prints into STRIPE_WEBHOOK_SECRET in .env.local
 ```
 
-Then:
+Then start the app **and** the Stripe listener together (recommended, so webhooks never silently stop):
 
 ```bash
-npm run dev                       # http://localhost:3000
+npm run demo                      # = npm run dev + npm run webhooks, in one terminal
 ```
+
+Screens: `/mill`, `/verifier`, `/importer` (payments + receipts) and `/provider` (our view: cash collected, Stripe fee, net settled, balance).
 
 Start the demo over at any time with `npm run setup -- --reset`. This creates a fresh importer and subscription in Stripe.
 

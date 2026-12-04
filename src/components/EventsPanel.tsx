@@ -21,7 +21,7 @@ export default function EventsPanel() {
         </div>
         {events.length === 0 ? (
           <p className="text-sm text-muted">
-            No events yet. Run <code className="font-mono text-xs">stripe listen --forward-to localhost:3000/api/webhook</code>, then pay the commitment.
+            No events yet. Start the app with <code className="font-mono text-xs">npm run demo</code> (app + Stripe listener together), then pay the commitment.
           </p>
         ) : (
           <ul className="flex max-h-[340px] flex-col gap-2 overflow-y-auto">
@@ -42,11 +42,11 @@ export default function EventsPanel() {
         {log.length === 0 ? (
           <p className="text-sm text-muted">Nothing yet.</p>
         ) : (
-          <ul className="flex max-h-[300px] flex-col gap-2 overflow-y-auto text-xs">
+          <ul className="flex max-h-[300px] flex-col gap-2 overflow-y-auto overflow-x-hidden text-xs">
             {log.map((l, i) => (
               <li key={i} className="flex gap-2">
                 <span className="w-16 shrink-0 font-mono text-muted">{time(l.at)}</span>
-                <span className="min-w-0">
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">
                   <b className="font-mono uppercase text-muted">{l.actor}</b> <span className="text-ink-2">{l.message}</span>
                 </span>
               </li>

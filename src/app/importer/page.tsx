@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAppState, postJson } from "@/components/useAppState";
 import { PageHead, Stat, StatusPill, SetupNeeded, money, t } from "@/components/ui";
+import { usePayments } from "@/components/usePayments";
+import PaymentsList from "@/components/PaymentsList";
 
 interface Preview {
   lines: { description: string | null; quantity: number | null; amount: number }[];
@@ -39,6 +41,7 @@ export default function ImporterPage() {
   const verifiedTonnes = state?.totals.verified_tonnes ?? 0;
   const paid = state?.importer?.commitment_paid ?? 0;
   useEffect(() => { loadPreview(); }, [verifiedTonnes, paid, loadPreview]);
+  const { data: payData, reload: reloadPayments } = usePayments(`${state?.events.length}-${paid}-${state?.importer?.report_unlocked}`);
 
   if (state && !state.ready) return <SetupNeeded />;
   const imp = state?.importer;
@@ -63,6 +66,7 @@ export default function ImporterPage() {
     } finally {
       setBusy(null);
       loadPreview();
+      reloadPayments();
     }
   }
 
@@ -179,6 +183,17 @@ export default function ImporterPage() {
           )}
         </section>
       </div>
+
+      <section className="card min-w-0 p-5">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-lg font-bold">Payments and receipts</h2>
+          <button className="btn btn-ghost" onClick={reloadPayments}>Refresh</button>
+        </div>
+        <p className="mb-3 text-sm text-ink-2">
+          Your proof that each transaction went through, recorded by Stripe: a receipt for the card payment and a paid invoice (with PDF) for each billing period.
+        </p>
+        <PaymentsList data={payData} />
+      </section>
     </div>
   );
 }

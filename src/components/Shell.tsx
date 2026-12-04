@@ -9,6 +9,7 @@ const NAV = [
   { href: "/mill", label: "Mill", who: "Kaveri Steel · India" },
   { href: "/verifier", label: "Verifier", who: "Accredited auditor" },
   { href: "/importer", label: "Importer", who: "Rheinstahl Handel · Germany" },
+  { href: "/provider", label: "CarbonLedger", who: "Our view: have we been paid?" },
 ];
 
 export default function Shell({ children }: { children: React.ReactNode }) {
