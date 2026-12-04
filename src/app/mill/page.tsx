@@ -90,11 +90,11 @@ export default function MillPage() {
       <section className="card p-5">
         <h2 className="font-display text-lg font-bold">Import a month-end data pack</h2>
         <p className="mt-1 text-sm text-ink-2">
-          Five CSV exports: ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals, production log.
+          Five exports (CSV or Excel): ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals, production log.
           File names don&apos;t matter; each file is recognised by its columns and stored with a SHA-256 fingerprint.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <input ref={fileRef} id="pack-files" type="file" multiple accept=".csv,text/csv" className="text-sm" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+          <input ref={fileRef} id="pack-files" type="file" multiple accept=".csv,text/csv,.xlsx,.xls" className="text-sm" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
           <button className="btn" disabled={busy || files.length === 0} onClick={() => upload(false)}>
             {busy ? "Importing…" : `Import ${files.length || ""} file${files.length === 1 ? "" : "s"}`}
           </button>

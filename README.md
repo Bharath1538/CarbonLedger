@@ -10,7 +10,7 @@ Since 1 Jan 2026 the EU charges a carbon price (CBAM) on imported steel, alumini
 Real data only counts once an **EU-accredited verifier** has checked it, and building that data is the hard part. A steel mill's carbon sits in hundreds of goods receipts, stockyard surveys, lab certificates, meter logs and production records, in mixed units and with gaps.
 
 **CarbonLedger takes the month-end exports a mill already produces and turns them into a verifier-ready CBAM carbon mass balance:**
-1. **Import** five CSV exports: ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals and production log. Each file is recognised by its columns and fingerprinted with SHA-256.
+1. **Import** five CSV or Excel (.xlsx/.xls) exports: ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals and production log. Each file is recognised by its columns and fingerprinted with SHA-256.
 2. **Reconcile:** consumption = receipts + opening stock − closing stock, with units normalised (t, MT, kg, Nm³).
 3. **Flag what a verifier would reject:**
    - duplicate weighbridge tickets
@@ -77,7 +77,7 @@ Screens:
 - `/importer`: savings, invoice, payments and receipts
 - `/provider`: our view (cash collected, Stripe fee, net settled, balance)
 
-Sample exports (all demo data) are in `sample-data/`; regenerate them with `npm run sample-data`.
+Sample exports (all demo data) are in `sample-data/`; regenerate them with `npm run sample-data`. Excel copies of December are in `sample-data/2026-12-excel/`; `npx tsx scripts/check-excel.ts sample-data/2026-12-excel` re-creates them and checks that Excel and CSV import identically.
 
 Start the demo over at any time with `npm run setup -- --reset`. This creates a fresh importer and subscription in Stripe.
 

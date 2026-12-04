@@ -1,3 +1,29 @@
+import * as XLSX from "xlsx";
+
+export const isExcel = (filename: string) => /\.xlsx?$/i.test(filename);
+
+/** First sheet of an .xlsx/.xls file as CSV text: real date cells become YYYY-MM-DD, numbers stay unformatted. */
+export function excelToCsv(content: Buffer): string {
+  const wb = XLSX.read(content, { type: "buffer", cellNF: true });
+  // shortcut: reads the first sheet only; upgrade if mills send all five exports as tabs of one workbook.
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws?.["!ref"]) return "";
+  const range = XLSX.utils.decode_range(ws["!ref"]);
+  const rows: (string | number | null)[][] = [];
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const row: (string | number | null)[] = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell: XLSX.CellObject | undefined = ws[XLSX.utils.encode_cell({ r, c })];
+      if (!cell || cell.v == null) row.push(null);
+      else if (cell.t === "n" && cell.z && XLSX.SSF.is_date(cell.z)) row.push(XLSX.SSF.format("yyyy-mm-dd", cell.v));
+      else row.push(cell.t === "n" ? (cell.v as number) : String(cell.v));
+    }
+    rows.push(row);
+  }
+  const [header = [], ...body] = rows;
+  return toCsv(header.map((h) => String(h ?? "")), body);
+}
+
 /** Minimal RFC 4180 CSV parser/writer (quoted fields, embedded commas/quotes, CRLF). */
 export function parseCsv(text: string): Record<string, string>[] {
   const rows: string[][] = [];

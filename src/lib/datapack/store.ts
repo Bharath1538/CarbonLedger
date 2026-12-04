@@ -4,7 +4,7 @@ import path from "node:path";
 import { db, log, UPLOAD_DIR } from "../db";
 import { detectKind, parsePack, PackError, FILE_KINDS, type FileKind, type Pack } from "./parse";
 import { computeMonth, detectIssues, type MonthResult, type Resolution } from "./engine";
-import { parseCsv } from "./csv";
+import { excelToCsv, isExcel, parseCsv } from "./csv";
 
 export interface IncomingFile { filename: string; content: Buffer }
 
@@ -16,7 +16,12 @@ export function importPack(millId: number, incoming: IncomingFile[], actor = "mi
   const byKind: Partial<Record<FileKind, { file: IncomingFile; text: string }>> = {};
   const unknown: string[] = [];
   for (const f of incoming) {
-    const text = f.content.toString("utf8");
+    let text: string;
+    try {
+      text = isExcel(f.filename) ? excelToCsv(f.content) : f.content.toString("utf8");
+    } catch {
+      throw new PackError(`Could not open ${f.filename} as an Excel file (damaged or password-protected?)`);
+    }
     const kind = detectKind(text);
     if (!kind) unknown.push(f.filename);
     else byKind[kind] = { file: f, text };

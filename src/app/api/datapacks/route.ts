@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   if (!mill) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
   const form = await req.formData();
   const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
-  if (!files.length) return NextResponse.json({ error: "Choose the 5 CSV exports for one month" }, { status: 400 });
+  if (!files.length) return NextResponse.json({ error: "Choose the 5 exports (CSV or Excel) for one month" }, { status: 400 });
   if (files.some((f) => f.size > 5_000_000)) return NextResponse.json({ error: "Each file must be under 5 MB" }, { status: 400 });
   try {
     const incoming = await Promise.all(files.map(async (f) => ({ filename: f.name, content: Buffer.from(await f.arrayBuffer()) })));
