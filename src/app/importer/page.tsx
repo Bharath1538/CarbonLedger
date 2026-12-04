@@ -100,7 +100,7 @@ export default function ImporterPage() {
       </section>
 
       <section className="card min-w-0 p-5">
-        <h2 className="font-display text-lg font-bold">Shipments from Kaveri Steel (IN), hot-rolled coil CN 7208</h2>
+        <h2 className="font-display text-lg font-bold">Shipments from Kaveri Steel ({state?.rule.countryCode ?? "…"}), hot-rolled coil CN 7208</h2>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[680px] text-sm num">
             <thead className="text-left text-xs text-muted">
@@ -167,7 +167,7 @@ export default function ImporterPage() {
                 <tbody>
                   {state?.shipments.map((s) => (
                     <tr key={s.id} className="border-t border-line">
-                      <td className="py-2 font-mono">{s.code}</td><td>{s.cn_code}</td><td>IN</td><td>{t(s.tonnes)}</td>
+                      <td className="py-2 font-mono">{s.code}</td><td>{s.cn_code}</td><td>{state.rule.countryCode}</td><td>{t(s.tonnes)}</td>
                       <td>{s.status === "verified" ? t(s.see ?? 0, 3) : t(state.rule.default_with_markup_2026, 3)}</td>
                       <td>{s.status === "verified" ? "Actual, verified" : "EU default + mark-up"}</td>
                     </tr>

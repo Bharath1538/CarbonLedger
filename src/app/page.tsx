@@ -12,13 +12,13 @@ export default function Overview() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHead eyebrow="EU CBAM · definitive period since 1 Jan 2026" title="Verified carbon data for Indian steel, billed per tonne">
-        When an Indian mill can&apos;t prove its real emissions, its EU buyer pays CBAM on the EU&apos;s default value plus a mark-up.
+      <PageHead eyebrow="EU CBAM · definitive period since 1 Jan 2026" title="Verified carbon data for imported steel, billed per tonne">
+        When a non-EU steel mill can&apos;t prove its real emissions, its EU buyer pays CBAM on the EU&apos;s default value plus a mark-up.
         CarbonLedger turns the mill&apos;s bills and meter readings into verifier-ready data. The importer pays us only for tonnes an accredited verifier has signed off.
       </PageHead>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="EU default, India CN 7208" value={r ? `${t(r.defaultValue, 2)} t` : "…"} sub={r ? `${t(r.default_with_markup_2026, 2)} t with 2026 mark-up (+10%)` : ""} />
+        <Stat label={`EU default, ${r?.country ?? "…"} CN 7208`} value={r ? `${t(r.defaultValue, 2)} t` : "…"} sub={r ? `${t(r.default_with_markup_2026, 2)} t with 2026 mark-up (+10%)` : ""} />
         <Stat label="CBAM cost on defaults" value={r ? `${money(r.cost_per_tonne_default_2026)}/t` : "…"} sub="2026, after free-allocation deduction" />
         <Stat label="This mill, mass balance" value={nov?.see != null ? `${t(nov.see, 2)} t` : "…"} sub="CO₂e per tonne, Nov 2026, direct only" />
         <Stat label="Our fee" value="€0.60/t" sub="per verified tonne, €0.40 above 5,000 t" />
@@ -45,7 +45,7 @@ export default function Overview() {
 
       <div className="grid gap-3 sm:grid-cols-3">
         {[
-          { href: "/mill", title: "Mill", who: "Kaveri Steel · Jamshedpur, India", what: "Upload month-end exports, fix data gaps, submit shipments" },
+          { href: "/mill", title: "Mill", who: `Kaveri Steel · ${r?.country ?? "…"}`, what: "Upload month-end exports, fix data gaps, submit shipments" },
           { href: "/verifier", title: "Verifier", who: "Accredited CBAM auditor", what: "Trace numbers to documents, approve or reject" },
           { href: "/importer", title: "Importer", who: "Rheinstahl Handel · Hamburg, Germany", what: "Pay commitment, see savings, invoice and report" },
         ].map((c) => (

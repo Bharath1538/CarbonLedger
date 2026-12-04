@@ -1,8 +1,8 @@
-// CBAM calculator for the demo product: hot-rolled flat steel (CN 7208) from India.
+// CBAM calculator for the demo product: hot-rolled flat steel (CN 7208), integrated BF/BOF mills.
 //
 // Every constant below comes from a public source. See README "Sources" for links.
-// - Default value 4.28 tCO2e/t for India, CN 7208, route (C) BF/BOF:
-//   EU default values spreadsheet v2 (Implementing Reg. 2025/2621 as corrected by 2026/1740).
+// - Default values per country, CN 7208: EU default values spreadsheet "DV correcting act_final update_06.08"
+//   (Implementing Reg. 2025/2621 as corrected by 2026/1740; only the regulation is legally binding).
 // - Steel counts DIRECT emissions only (Annex II, Reg. 2023/956; EU guidance No. 5d).
 // - Mark-up 10% / 20% / 30% for 2026 / 2027 / 2028 (EU guidance No. 4 worked example).
 // - Benchmark 1.37 tCO2e/t, Column B, route (C) (EU CBAM benchmarks spreadsheet, Reg. 2025/2620).
@@ -13,26 +13,65 @@
 
 export type Year = 2026 | 2027 | 2028;
 
-export const RULE_7208_INDIA = {
+export const RULE_7208 = {
   cnCode: "7208",
   description: "Flat-rolled iron/non-alloy steel, hot-rolled, width >= 600 mm",
-  country: "India",
   route: "C (BF/BOF)",
-  defaultValue: 4.28,
   markup: { 2026: 0.1, 2027: 0.2, 2028: 0.3 } as Record<Year, number>,
   benchmarkColumnB: 1.37,
 } as const;
 
+/**
+ * EU default value (direct, tCO2e/t) for CN 7208, keyed by ISO country code.
+ * Only countries whose default uses route (C) BF/BOF, the route our mass balance models;
+ * route (E) countries (e.g. Thailand) and sanctioned origins (Russia, Iran) are left out.
+ * XX = the EU's "Other Countries and Territories" value, for origins without their own row.
+ */
+export const DEFAULTS_7208: Record<string, { name: string; value: number }> = {
+  DZ: { name: "Algeria", value: 3.0 },
+  AR: { name: "Argentina", value: 2.59 },
+  AU: { name: "Australia", value: 2.97 },
+  BA: { name: "Bosnia and Herzegovina", value: 2.29 },
+  BR: { name: "Brazil", value: 1.62 },
+  CA: { name: "Canada", value: 1.43 },
+  CL: { name: "Chile", value: 2.05 },
+  CN: { name: "China", value: 3.187 },
+  CO: { name: "Colombia", value: 2.56 },
+  IN: { name: "India", value: 4.28 },
+  ID: { name: "Indonesia", value: 8.23 },
+  JP: { name: "Japan", value: 2.1 },
+  KZ: { name: "Kazakhstan", value: 5.29 },
+  KR: { name: "South Korea", value: 2.118 },
+  MX: { name: "Mexico", value: 2.75 },
+  NZ: { name: "New Zealand", value: 2.42 },
+  RS: { name: "Serbia", value: 2.41 },
+  ZA: { name: "South Africa", value: 4.14 },
+  TW: { name: "Taiwan", value: 2.31 },
+  TR: { name: "Türkiye", value: 2.428 },
+  UA: { name: "Ukraine", value: 2.483 },
+  GB: { name: "United Kingdom", value: 2.42 },
+  US: { name: "United States", value: 1.4 },
+  VN: { name: "Viet Nam", value: 2.35 },
+  XX: { name: "Other countries", value: 4.049 },
+};
+
+/** The CN 7208 rule for one origin country. Throws on an unknown code so a bad value never prices silently. */
+export function ruleFor(country: string) {
+  const d = DEFAULTS_7208[country];
+  if (!d) throw new Error(`No CN 7208 default value for country "${country}"`);
+  return { ...RULE_7208, countryCode: country, country: d.name, defaultValue: d.value };
+}
+
 export const CBAM_FACTOR: Record<Year, number> = { 2026: 0.975, 2027: 0.95, 2028: 0.9 };
 export const CERT_PRICE_EUR = 75.36;
 
-export function defaultWithMarkup(year: Year = 2026): number {
-  return RULE_7208_INDIA.defaultValue * (1 + RULE_7208_INDIA.markup[year]);
+export function defaultWithMarkup(country: string, year: Year = 2026): number {
+  return ruleFor(country).defaultValue * (1 + RULE_7208.markup[year]);
 }
 
 /** Net CBAM cost per tonne using default values (official formula, EU guidance No. 4). */
-export function costPerTonneDefault(year: Year = 2026, price = CERT_PRICE_EUR): number {
-  const net = defaultWithMarkup(year) - CBAM_FACTOR[year] * RULE_7208_INDIA.benchmarkColumnB;
+export function costPerTonneDefault(country: string, year: Year = 2026, price = CERT_PRICE_EUR): number {
+  const net = defaultWithMarkup(country, year) - CBAM_FACTOR[year] * RULE_7208.benchmarkColumnB;
   return Math.max(0, net) * price;
 }
 
@@ -42,13 +81,13 @@ export function costPerTonneDefault(year: Year = 2026, price = CERT_PRICE_EUR): 
  * precursors; we reuse Column B here, which is close for an integrated BF/BOF mill.
  */
 export function costPerTonneActual(see: number, year: Year = 2026, price = CERT_PRICE_EUR): number {
-  const net = see - CBAM_FACTOR[year] * RULE_7208_INDIA.benchmarkColumnB;
+  const net = see - CBAM_FACTOR[year] * RULE_7208.benchmarkColumnB;
   return Math.max(0, net) * price;
 }
 
-/** Gross saving per tonne: emissions charged drop from default+markup to actual. */
-export function grossSavingPerTonne(see: number, year: Year = 2026, price = CERT_PRICE_EUR): number {
-  return Math.max(0, defaultWithMarkup(year) - see) * price;
+/** Gross saving per tonne: emissions charged drop from default+markup to actual (0 if actual is higher). */
+export function grossSavingPerTonne(see: number, country: string, year: Year = 2026, price = CERT_PRICE_EUR): number {
+  return Math.max(0, defaultWithMarkup(country, year) - see) * price;
 }
 
 export const PRICING = {

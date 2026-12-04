@@ -6,7 +6,7 @@ import EventsPanel from "./EventsPanel";
 
 const NAV = [
   { href: "/", label: "Overview", who: "" },
-  { href: "/mill", label: "Mill", who: "Kaveri Steel · India" },
+  { href: "/mill", label: "Mill", who: "Kaveri Steel" },
   { href: "/verifier", label: "Verifier", who: "Accredited auditor" },
   { href: "/importer", label: "Importer", who: "Rheinstahl Handel · Germany" },
   { href: "/provider", label: "CarbonLedger", who: "Our view: have we been paid?" },
