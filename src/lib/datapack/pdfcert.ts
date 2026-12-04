@@ -90,7 +90,8 @@ ${text}` },
     return {
       Cert_No: c.cert_no ?? "",
       Material_Code: c.material_code === "UNKNOWN" ? "" : c.material_code,
-      Lot: c.lot ?? "",
+      // Monthly-composite materials have no lot (material master), whatever the LLM wrote.
+      Lot: MATERIAL[c.material_code] && !MATERIAL[c.material_code].certPerLot ? "*" : c.lot ?? "",
       Sample_Date: c.sample_date ?? "",
       Carbon: carbon == null ? "" : String(carbon),
       Basis: c.basis,
