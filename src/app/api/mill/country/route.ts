@@ -1,3 +1,4 @@
+import { millOf, requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db, log } from "@/lib/db";
@@ -9,13 +10,15 @@ const Body = z.object({
 
 // Mill sets its country of origin; this picks the EU default value its savings are measured against.
 export async function POST(req: Request) {
+  const user = await requireRole("mill");
+  if (user instanceof NextResponse) return user;
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
   }
   const d = db();
-  const mill = d.prepare("SELECT id FROM mills ORDER BY id LIMIT 1").get() as { id: number } | undefined;
-  if (!mill) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const mill = millOf(user);
+  if (!mill) return NextResponse.json({ error: "No mill on this account" }, { status: 400 });
   // Verified shipments were reported against the old default; changing it would rewrite their savings.
   if (d.prepare("SELECT 1 FROM shipments WHERE mill_id = ? AND status = 'verified'").get(mill.id)) {
     return NextResponse.json({ error: "Country is locked: this mill already has verified shipments" }, { status: 409 });

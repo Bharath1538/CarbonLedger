@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -7,7 +8,9 @@ const Settings = z.object({ autoSync: z.boolean(), syncDay: z.number().int().min
 
 // Automatic sync on/off and the day of the month it runs.
 export async function POST(req: Request) {
-  const mill = db().prepare("SELECT m.id FROM mills m JOIN connections c ON c.mill_id = m.id WHERE c.source != 'upload' ORDER BY m.id LIMIT 1").get() as { id: number } | undefined;
+  const user = await requireRole("mill");
+  if (user instanceof NextResponse) return user;
+  const mill = user.mill_id ? db().prepare("SELECT mill_id AS id FROM connections WHERE mill_id = ? AND source != 'upload'").get(user.mill_id) as { id: number } | undefined : undefined;
   if (!mill) return NextResponse.json({ error: "Connect Odoo, Tally or SAP first" }, { status: 400 });
   const parsed = Settings.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });

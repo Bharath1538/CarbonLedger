@@ -19,7 +19,7 @@ export default function MillPage() {
   const [certs, setCerts] = useState<CertRow[] | null>(null); // values read from PDFs, awaiting the mill's check
   const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [ship, setShip] = useState({ code: "KS-2203", month: "", tonnes: "800" });
+  const [ship, setShip] = useState({ code: "KS-2203", month: "", tonnes: "800", importerId: "" });
   const [shipMsg, setShipMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [countryMsg, setCountryMsg] = useState<string | null>(null);
   const [source, setSource] = useState<"upload" | "odoo" | "tally" | "sap">("upload");
@@ -86,7 +86,7 @@ export default function MillPage() {
     e.preventDefault();
     setShipMsg(null);
     try {
-      await postJson("/api/shipments", { code: ship.code, month: ship.month, tonnes: Number(ship.tonnes) });
+      await postJson("/api/shipments", { code: ship.code, month: ship.month, tonnes: Number(ship.tonnes), importerId: Number(ship.importerId) });
       setShipMsg({ ok: true, text: `${ship.code} sent to the verifier.` });
       refresh();
     } catch (err) {
@@ -96,7 +96,7 @@ export default function MillPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHead eyebrow={`Mill · Kaveri Steel Ltd · ${state?.rule.country ?? "…"} · integrated BF/BOF · CN 7208`} title="Month-end emissions data">
+      <PageHead eyebrow={`Mill · ${String(state?.mill?.name ?? "…")} · ${state?.rule.country ?? "…"} · integrated BF/BOF · CN 7208`} title="Month-end emissions data">
         Upload the exports your systems already produce. CarbonLedger reconciles them, flags what a verifier would reject, and builds the EU carbon mass balance.
       </PageHead>
 
@@ -177,6 +177,12 @@ export default function MillPage() {
         <form onSubmit={submitShipment} className="card flex flex-col gap-3 p-5">
           <h2 className="font-display text-lg font-semibold">Submit a shipment for verification</h2>
           <p className="text-sm text-ink-2">Only months with no open issues can be submitted. The shipment takes that month&apos;s emissions per tonne.</p>
+          <label className="flex flex-col gap-1"><span className="label">Sold to (EU importer)</span>
+            <select id="ship-importer" className="input" value={ship.importerId} onChange={(e) => setShip({ ...ship, importerId: e.target.value })}>
+              <option value="">Choose…</option>
+              {state?.importers.map((i) => <option key={i.id} value={i.id}>{i.name} · {i.city}, {i.country}</option>)}
+            </select>
+          </label>
           <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col gap-1"><span className="label">Code</span>
               <input id="ship-code" className="input" value={ship.code} onChange={(e) => setShip({ ...ship, code: e.target.value })} />
@@ -192,7 +198,7 @@ export default function MillPage() {
             </label>
           </div>
           <div className="flex items-center gap-3">
-            <button className="btn" disabled={!ship.month}>Submit</button>
+            <button className="btn" disabled={!ship.month || !ship.importerId}>Submit</button>
             {shipMsg ? <span className={`text-sm ${shipMsg.ok ? "text-ok" : "text-bad"}`}>{shipMsg.text}</span> : null}
           </div>
         </form>

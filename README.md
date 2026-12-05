@@ -98,6 +98,22 @@ Start the demo over at any time with `npm run setup -- --reset`. This creates a 
    - **Close billing period now (demo):** the invoice is finalised, `invoice.paid` arrives and the CBAM report unlocks.
 5. **Pitch:** €0.60 per tonne for about €155 per tonne saved (4.71 → 2.65 t/t at €75.36).
 
+## Accounts and roles
+Everyone starts on **Home** and signs in, or registers. Passwords are hashed with bcrypt (bcryptjs); the session is a random token in an HTTP-only cookie (the database keeps only its SHA-256), valid 7 days.
+
+| Role | Sees | Can |
+|---|---|---|
+| Mill | its own mill: ERP connection and sync, months, issues, files, its shipments | connect the ERP, upload, resolve issues, submit shipments to an importer |
+| Verifier | only the mills an admin assigned to it | approve or reject those mills' shipments |
+| Importer | its own shipments, savings, invoices, payments, report | pay the commitment, see invoices |
+| Admin | Revenue (all importers, Stripe fees, balance) and Team (verifier assignments) | assign mills to verifiers |
+
+- Enforced on the server: each page checks the role (`src/lib/pageGuard.ts`), and every API route checks the role and limits queries to the user's own mill, importer or assigned mills (`src/lib/auth.ts`).
+- Registering creates a new mill or importer owned by that person (an importer also gets its Stripe customer and subscription); a new verifier sees nothing until assigned. Admins come from setup only.
+- `npm run setup` creates demo log-ins (two mills, two importers, two verifiers, one admin) with random passwords, printed once and saved to `data/demo-accounts.txt`.
+- `npx tsx scripts/rbac-check.ts` signs in as every demo account and checks each sees only its own data and is refused everything else.
+- Light / Dark / System theme switch in the top bar (remembered per browser), Stripe-style colours.
+
 ## Where the mill's data comes from
 The Mill screen asks first: **Upload files**, **Odoo**, **Tally** or **SAP S/4HANA**.
 - **Odoo (19+):** the mill enters its Odoo address and database, opens its own Odoo to create an API key, and pastes it. CarbonLedger tests the key before saving and never sends it back to the browser. Odoo can't act as a login provider for other apps, so an API key is the standard way in.

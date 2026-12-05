@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { rateLimit } from "@/lib/rateLimit";
 import { db } from "@/lib/db";
@@ -8,10 +9,12 @@ export const dynamic = "force-dynamic";
 
 // Upcoming invoice (what Stripe would bill today) plus the importer's remaining credit.
 export async function GET(req: Request) {
+  const user = await requireRole("importer");
+  if (user instanceof NextResponse) return user;
   const limited = rateLimit(req, "payments");
   if (limited) return limited;
-  const importer = db().prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
-  if (!importer) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const importer = db().prepare("SELECT * FROM importers WHERE id = ?").get(user.importer_id) as ImporterRow | undefined;
+  if (!importer) return NextResponse.json({ error: "No importer on this account" }, { status: 400 });
   const s = stripe();
   try {
     const [preview, balance] = await Promise.all([

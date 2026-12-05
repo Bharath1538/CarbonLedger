@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { extractCerts, isPdf, type CertRow } from "@/lib/datapack/pdfcert";
 import { rateLimit } from "@/lib/rateLimit";
@@ -5,6 +6,8 @@ import { rateLimit } from "@/lib/rateLimit";
 // Step 1 of a PDF lab-certificate import: an LLM on Groq proposes values; nothing is stored here.
 // The mill reviews them on screen and sends the confirmed rows with the pack to POST /api/datapacks.
 export async function POST(req: Request) {
+  const user = await requireRole("mill");
+  if (user instanceof NextResponse) return user;
   const limited = rateLimit(req, "pdf"); // each PDF is a paid Groq call
   if (limited) return limited;
   const form = await req.formData();

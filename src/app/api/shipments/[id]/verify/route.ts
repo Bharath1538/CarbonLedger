@@ -1,3 +1,4 @@
+import { canSeeMill, requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { db, log } from "@/lib/db";
 import { stripe, METER_EVENT_NAME } from "@/lib/stripe";
@@ -7,10 +8,12 @@ import type { ImporterRow, MonthRow, ShipmentRow } from "@/lib/queries";
 // THE TRUST RULE: a meter event (= something billable) is only ever created here, after the
 // verifier approves, and only if the month's data has no open blocking issue and passes its checks.
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const user = await requireRole("verifier");
+  if (user instanceof NextResponse) return user;
   const { id } = await params;
   const d = db();
   const s = d.prepare("SELECT * FROM shipments WHERE id = ?").get(Number(id)) as ShipmentRow | undefined;
-  if (!s) return NextResponse.json({ error: "Shipment not found" }, { status: 404 });
+  if (!s || !canSeeMill(user, s.mill_id)) return NextResponse.json({ error: "Shipment not found" }, { status: 404 });
   if (s.status !== "submitted") {
     return NextResponse.json({ error: `${s.code} is already ${s.status}` }, { status: 409 });
   }
@@ -38,6 +41,6 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
 
   d.prepare("UPDATE shipments SET status = 'verified', see = ?, meter_event_identifier = ?, decided_at = ?, verifier_note = ? WHERE id = ?")
     .run(result.see, identifier, new Date().toISOString(), `Mass balance for ${month.month} traced to source exports; ${result.issues.filter((i) => i.resolution).length} mill decision(s) reviewed.`, s.id);
-  log("verifier", `Approved ${s.code} at ${result.see.toFixed(3)} t CO₂e/t. Meter event sent: ${Math.round(s.tonnes)} verified tonnes`);
+  log(user.name, `Approved ${s.code} at ${result.see.toFixed(3)} t CO₂e/t. Meter event sent: ${Math.round(s.tonnes)} verified tonnes`);
   return NextResponse.json({ ok: true, identifier });
 }

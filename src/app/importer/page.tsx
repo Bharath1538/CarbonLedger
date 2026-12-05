@@ -72,7 +72,7 @@ export default function ImporterPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHead eyebrow="Importer · Rheinstahl Handel GmbH · Hamburg, Germany · authorised CBAM declarant" title="CBAM exposure and billing">
+      <PageHead eyebrow={`Importer · ${state?.importer?.name ?? "…"} · ${state?.importer?.city ?? ""} · authorised CBAM declarant`} title="CBAM exposure and billing">
         Verified data replaces the EU default for that shipment. You pay CarbonLedger only for verified tonnes, from your prepaid commitment.
       </PageHead>
 
@@ -100,7 +100,7 @@ export default function ImporterPage() {
       </section>
 
       <section className="card min-w-0 p-5">
-        <h2 className="font-display text-lg font-semibold">Shipments from Kaveri Steel ({state?.rule.countryCode ?? "…"}), hot-rolled coil CN 7208</h2>
+        <h2 className="font-display text-lg font-semibold">Your shipments, hot-rolled coil CN 7208</h2>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[680px] text-sm num">
             <thead className="text-left text-xs text-muted">
@@ -109,7 +109,7 @@ export default function ImporterPage() {
             <tbody>
               {state?.shipments.map((s) => (
                 <tr key={s.id} className="border-t border-line">
-                  <td className="py-2 font-mono">{s.code}</td>
+                  <td className="py-2"><span className="font-mono">{s.code}</span><div className="text-xs text-muted">{s.mill_name}</div></td>
                   <td>{t(s.tonnes)}</td>
                   <td><StatusPill status={s.status} /></td>
                   <td>{s.status === "verified" ? t(s.see ?? 0, 2) : `${t(state.rule.default_with_markup_2026, 2)} (default)`}</td>

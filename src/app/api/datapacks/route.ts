@@ -1,16 +1,18 @@
+import { millOf, requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { rateLimit } from "@/lib/rateLimit";
-import { db } from "@/lib/db";
 import { importPack } from "@/lib/datapack/store";
 import { PackError } from "@/lib/datapack/parse";
 import { ConfirmedCerts, isPdf, type CertRow } from "@/lib/datapack/pdfcert";
 
 // Mill uploads its month-end exports (CSV/Excel, plus optional lab-certificate PDFs) as one data pack.
 export async function POST(req: Request) {
+  const user = await requireRole("mill");
+  if (user instanceof NextResponse) return user;
   const limited = rateLimit(req, "uploads");
   if (limited) return limited;
-  const mill = db().prepare("SELECT id FROM mills ORDER BY id LIMIT 1").get() as { id: number } | undefined;
-  if (!mill) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const mill = millOf(user);
+  if (!mill) return NextResponse.json({ error: "No mill on this account" }, { status: 400 });
   const form = await req.formData();
   const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
   if (!files.length) return NextResponse.json({ error: "Choose the 5 exports (CSV or Excel) for one month" }, { status: 400 });

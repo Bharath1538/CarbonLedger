@@ -123,16 +123,20 @@ function TraceTable({ line }: { line: MaterialLine }) {
   );
 }
 
-export default function MonthDetail({ month, mode, version, onChanged }: { month: string; mode: "mill" | "verifier"; version?: string; onChanged?: () => void }) {
+export default function MonthDetail({ month, mode, version, onChanged, millId }: {
+  month: string; mode: "mill" | "verifier"; version?: string; onChanged?: () => void;
+  /** Which mill's month (verifier); a mill account always sees its own. */
+  millId?: number;
+}) {
   const [data, setData] = useState<MonthData | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/datapacks/${month}`, { cache: "no-store" });
+    const res = await fetch(`/api/datapacks/${month}${millId ? `?mill=${millId}` : ""}`, { cache: "no-store" });
     setData(await res.json());
-  }, [month]);
+  }, [month, millId]);
   useEffect(() => { load(); }, [load, version]);
 
   async function resolve(issue: Issue, action: string, note: string) {

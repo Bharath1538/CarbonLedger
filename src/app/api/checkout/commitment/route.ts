@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { rateLimit } from "@/lib/rateLimit";
 import { db, log } from "@/lib/db";
@@ -7,10 +8,12 @@ import type { ImporterRow } from "@/lib/queries";
 
 // Importer prepays the annual commitment by card. The webhook turns it into a billing credit.
 export async function POST(req: Request) {
+  const user = await requireRole("importer");
+  if (user instanceof NextResponse) return user;
   const limited = rateLimit(req, "payments");
   if (limited) return limited;
-  const importer = db().prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
-  if (!importer) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const importer = db().prepare("SELECT * FROM importers WHERE id = ?").get(user.importer_id) as ImporterRow | undefined;
+  if (!importer) return NextResponse.json({ error: "No importer on this account" }, { status: 400 });
   if (importer.commitment_paid) return NextResponse.json({ error: "Commitment already paid" }, { status: 409 });
 
   const appUrl = process.env.APP_URL ?? "http://localhost:3000";

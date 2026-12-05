@@ -10,6 +10,7 @@
 // 6. Shipment submitted -> verifier approves -> Stripe meter event -> invoice preview.
 //   PAUSE=6 npx tsx scripts/poc-erp/run.ts odoo 2027-03   (slow, to watch it in the browser)
 // The verifier step is never automated in the product: it is the trust rule. It is scripted here only for the demo.
+// Signs in as the demo mill, verifier and importer from data/demo-accounts.txt (written by npm run setup).
 import fs from "node:fs";
 import path from "node:path";
 import { toPackFiles, type ErpExtract } from "../../src/lib/connectors/common";
@@ -37,14 +38,32 @@ const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
 const step = async (n: number, text: string) => { await pause(); console.log(`\n${n}. ${text}`); };
 const eur = (cents: number) => `€${(cents / 100).toLocaleString("en-GB", { minimumFractionDigits: 2 })}`;
 
-async function api<T = Record<string, unknown>>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(APP + path, init).catch(() => { throw new Error(`Cannot reach the app at ${APP}. Start it with: npm run demo`); });
+type As = "mill" | "verifier" | "importer";
+const DEMO = { mill: "mill@kaveri.demo", verifier: "verifier@tuv.demo", importer: "importer@rheinstahl.demo" };
+const sessions: Partial<Record<As, string>> = {};
+/** Sign in as a demo account and keep its session cookie. */
+async function signIn(as: As): Promise<string> {
+  if (sessions[as]) return sessions[as]!;
+  const file = path.join(process.cwd(), "data", "demo-accounts.txt");
+  const line = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").find((l) => l.includes(` ${DEMO[as]} `)) : undefined;
+  if (!line) throw new Error(`No demo login for ${DEMO[as]}: run npm run setup -- --reset`);
+  const password = line.trim().split(/\s+/)[2];
+  const res = await fetch(`${APP}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: DEMO[as], password }) })
+    .catch(() => { throw new Error(`Cannot reach the app at ${APP}. Start it with: npm run demo`); });
+  const cookie = /cl_session=[^;]+/.exec(res.headers.get("set-cookie") ?? "")?.[0];
+  if (!res.ok || !cookie) throw new Error(`Sign-in as ${DEMO[as]} failed`);
+  return (sessions[as] = cookie);
+}
+
+async function api<T = Record<string, unknown>>(path: string, init: RequestInit = {}, as: As = "mill"): Promise<T> {
+  const headers = { ...(init.headers as Record<string, string> | undefined), Cookie: await signIn(as) };
+  const res = await fetch(APP + path, { ...init, headers }).catch(() => { throw new Error(`Cannot reach the app at ${APP}. Start it with: npm run demo`); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path}: ${data.error ?? res.status}`);
   return data as T;
 }
-const post = <T = Record<string, unknown>>(path: string, body?: unknown) =>
-  api<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+const post = <T = Record<string, unknown>>(path: string, body?: unknown, as: As = "mill") =>
+  api<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }, as);
 
 async function main() {
   let x: ErpExtract;
@@ -97,16 +116,18 @@ async function main() {
   console.log(`   Month ready: ${after.see?.toFixed(3)} t CO2e per tonne of coil (${Math.round(after.hrc_t).toLocaleString("en-GB")} t produced)`);
 
   await step(6, `Mill submits shipment ${code}: ${TONNES} t of ${month} coil`);
-  await post("/api/shipments", { code, month, tonnes: TONNES });
-  const state = await api<{ shipments: { id: number; code: string }[] }>("/api/state");
+  const millState = await api<{ importers: { id: number; name: string }[] }>("/api/state");
+  const importerId = millState.importers.find((i) => i.name.startsWith("Rheinstahl"))?.id;
+  await post("/api/shipments", { code, month, tonnes: TONNES, importerId });
+  const state = await api<{ shipments: { id: number; code: string }[] }>("/api/state", {}, "verifier");
   const shipment = state.shipments.find((s) => s.code === code)!;
 
   await step(7, "Verifier approves (scripted for the demo; a person does this in the product)");
-  const v = await post<{ identifier: string }>(`/api/shipments/${shipment.id}/verify`);
+  const v = await post<{ identifier: string }>(`/api/shipments/${shipment.id}/verify`, undefined, "verifier");
   console.log(`   Stripe meter event sent: ${TONNES} verified tonnes (identifier ${v.identifier})`);
 
   await step(8, "What Stripe will bill the EU importer");
-  const inv = await api<{ lines: { description: string; amount: number }[]; credits: number; amount_due: number; credit_available: number }>("/api/invoice/preview");
+  const inv = await api<{ lines: { description: string; amount: number }[]; credits: number; amount_due: number; credit_available: number }>("/api/invoice/preview", {}, "importer");
   for (const l of inv.lines) console.log(`   ${l.description}: ${eur(l.amount)}`);
   console.log(`   Credit applied: ${eur(inv.credits)} · Amount due: ${eur(inv.amount_due)} · Credit left: ${eur(inv.credit_available)}`);
   console.log(`\nDone. Open ${APP}/importer to see it; "Close billing period now" finalises the invoice and invoice.paid unlocks the CBAM report.`);
