@@ -2,19 +2,52 @@
 //   API_MATERIAL_DOCUMENT_SRV       goods movements (header + items)
 //   API_PHYSICAL_INVENTORY_DOC_SRV  stockyard counts (physical inventory)
 //   API_BUSINESS_PARTNER            supplier names (optional: falls back to supplier numbers)
-// Real S/4HANA: a communication user (basic auth). SAP API sandbox (api.sap.com): an API key.
+// Real S/4HANA: "Sign in with SAP" (OAuth 2.0, the mill approves read access on its own SAP login page) or a
+// communication user (basic auth). SAP API sandbox (api.sap.com): an API key.
 // Movement types used: 101 + supplier = goods receipt, 101 + production order = production receipt,
 // 601 = delivery (coal tar sold). Cancelled postings (original and reversal) are dropped.
-import { addProduction, monthRange, normUom, STOCKED, type ErpExtract, type ErpProductionDay } from "./common";
+import { addProduction, monthRange, normUom, STOCKED, type ErpExtract, type ErpProductionDay, ErpError, failureOf, ERP_TIMEOUT_MS } from "./common";
 
 export interface SapConfig {
   /** Up to .../sap/opu/odata/sap, e.g. https://my000000-api.s4hana.cloud.sap/sap/opu/odata/sap */
   url: string;
-  auth: { apiKey: string } | { user: string; password: string };
+  auth: { apiKey: string } | { user: string; password: string } | { oauth: SapOAuth };
   /** Only this plant's movements (empty = all plants). */
   plant: string;
   /** SAP material number -> our material code. */
   items: Record<string, string>;
+  /** Called when the OAuth tokens were renewed, so the new ones can be saved. */
+  onTokens?: (oauth: SapOAuth) => void;
+}
+
+/** OAuth 2.0 client registered by the mill's SAP admin, plus the tokens from the mill's approval. */
+export interface SapOAuth { clientId: string; clientSecret: string; refreshToken: string; accessToken?: string; expiresAt?: number }
+
+/** Read access to the three APIs the connector uses (SAP names OData scopes <service>_0001). */
+export const SAP_SCOPES = "API_MATERIAL_DOCUMENT_SRV_0001 API_PHYSICAL_INVENTORY_DOC_SRV_0001 API_BUSINESS_PARTNER_0001";
+const oauthBase = (url: string) => `${new URL(url).origin}/sap/bc/sec/oauth2`;
+
+/** SAP's OAuth 2.0 login and approval page for this mill's system. */
+export function sapAuthorizeUrl(url: string, clientId: string, redirectUri: string, state: string): string {
+  const q = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirectUri, scope: SAP_SCOPES, state });
+  return `${oauthBase(url)}/authorize?${q}`;
+}
+
+/** Token endpoint: exchange the approval code, or renew with the refresh token. */
+export async function sapToken(url: string, clientId: string, clientSecret: string, body: Record<string, string>) {
+  const res = await fetch(`${oauthBase(url)}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json",
+      Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}` },
+    body: new URLSearchParams(body).toString(),
+    signal: AbortSignal.timeout(ERP_TIMEOUT_MS),
+  }).catch(() => { throw new ErpError(`Cannot reach SAP at ${new URL(url).origin}`, "unreachable"); });
+  if (res.status === 400 || res.status === 401) {
+    throw new ErpError("SAP refused the sign-in (the approval was revoked or has expired, or the OAuth client changed). Sign in with SAP again.", "auth");
+  }
+  if (!res.ok) throw new ErpError(`SAP OAuth: HTTP ${res.status}`, "other");
+  const t = (await res.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
+  return { accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000 };
 }
 
 /** Example mapping (the demo mill's SAP material numbers), shown pre-filled in the SAP setup form. */
@@ -27,10 +60,18 @@ export const EXAMPLE_SAP_ITEMS: Record<string, string> = {
 type Row = Record<string, unknown>;
 const PAGE = 500;
 
-function headers(cfg: SapConfig): Record<string, string> {
+async function headers(cfg: SapConfig): Promise<Record<string, string>> {
   const h: Record<string, string> = { Accept: "application/json" };
   if ("apiKey" in cfg.auth) h.APIKey = cfg.auth.apiKey;
-  else h.Authorization = `Basic ${Buffer.from(`${cfg.auth.user}:${cfg.auth.password}`).toString("base64")}`;
+  else if ("oauth" in cfg.auth) {
+    const o = cfg.auth.oauth;
+    if (!o.accessToken || (o.expiresAt ?? 0) < Date.now() + 60_000) { // renew a minute before it expires
+      const t = await sapToken(cfg.url, o.clientId, o.clientSecret, { grant_type: "refresh_token", refresh_token: o.refreshToken });
+      Object.assign(o, { accessToken: t.accessToken, refreshToken: t.refreshToken ?? o.refreshToken, expiresAt: t.expiresAt });
+      cfg.onTokens?.(o);
+    }
+    h.Authorization = `Bearer ${o.accessToken}`;
+  } else h.Authorization = `Basic ${Buffer.from(`${cfg.auth.user}:${cfg.auth.password}`).toString("base64")}`;
   return h;
 }
 
@@ -40,9 +81,9 @@ async function getAll(cfg: SapConfig, path: string, params: Record<string, strin
   for (let skip = 0; ; skip += page) {
     const q = new URLSearchParams({ ...params, $format: "json", $top: String(page), $skip: String(skip) });
     const url = `${cfg.url}/${path}?${q}`;
-    const res = await fetch(url, { headers: headers(cfg) }).catch(() => { throw new Error(`Cannot reach SAP at ${cfg.url}`); });
-    if (res.status === 401 || res.status === 403) throw new Error("SAP refused the login (check the communication user or API key and its authorisations)");
-    if (res.status === 404) throw new Error(`No ${path.split("/")[0]} at ${cfg.url}. Is the API activated (communication arrangement)?`);
+    const res = await fetch(url, { headers: await headers(cfg), signal: AbortSignal.timeout(ERP_TIMEOUT_MS) }).catch(() => { throw new ErpError(`Cannot reach SAP at ${cfg.url}`, "unreachable"); });
+    if (res.status === 401 || res.status === 403) throw new ErpError("SAP refused the login (check the communication user or API key and its authorisations)", "auth");
+    if (res.status === 404) throw new ErpError(`No ${path.split("/")[0]} at ${cfg.url}. Is the API activated (communication arrangement)?`, "auth");
     if (!res.ok) throw new Error(`SAP ${path.split("/")[0]}: HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`.trim());
     const rows = ((await res.json()) as { d?: { results?: Row[] } }).d?.results ?? [];
     out.push(...rows);
@@ -63,7 +104,7 @@ const tonnes = (qty: number, uom: string) => (uom === "KG" ? qty / 1000 : qty);
 export async function pingSap(cfg: SapConfig): Promise<number> {
   const rows = await getAll(cfg, "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader", { $select: "MaterialDocument" }, 1);
   await getAll(cfg, "API_PHYSICAL_INVENTORY_DOC_SRV/A_PhysInventoryDocItem", { $select: "PhysicalInventoryDocument" }, 1).catch((err: Error) => {
-    throw new Error(`Goods movements are readable, but physical inventory is not: ${err.message}`);
+    throw new ErpError(`Goods movements are readable, but physical inventory is not: ${err.message}`, failureOf(err));
   });
   return rows.length;
 }

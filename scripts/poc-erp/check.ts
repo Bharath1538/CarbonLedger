@@ -48,7 +48,7 @@ async function main() {
         `${codes(p).length} issues (${[...new Set(codes(p))].join(", ")}), skipped: ${x.skipped.join("; ")}`);
     }
     await assert.rejects(fetchOdooMonth({ url: odoo.url, apiKey: "wrong" }, month), /refused the API key/);
-    await assert.rejects(fetchTallyMonth({ url: tally.url, company: "Other Co", items: TALLY_ITEMS }, month), /SVCurrentCompany/);
+    await assert.rejects(fetchTallyMonth({ url: tally.url, company: "Other Co", items: TALLY_ITEMS }, month), /not open in TallyPrime/);
     await assert.rejects(fetchSapMonth({ ...sapCfg, auth: { user: SAP_USER, password: "wrong" } }, month), /refused the login/);
     // Real TallyPrime writes items with a second unit as "base = alternate".
     assert.deepEqual(qtyUnit(" 25.620 MT =  25620 Kg"), { qty: 25.62, uom: "MT" });
