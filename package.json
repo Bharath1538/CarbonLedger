@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "setup": "node --env-file=.env.local --import tsx scripts/setup.ts",
+    "setup": "node --env-file-if-exists=.env.local --import tsx scripts/setup.ts",
     "typecheck": "tsc --noEmit",
     "webhooks": "node --env-file=.env.local scripts/webhooks.mjs",
     "demo": "concurrently -k -n app,stripe -c blue,magenta \"npm:dev\" \"npm:webhooks\"",
@@ -21,6 +21,7 @@
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "stripe": "^23.2.0",
+    "tsx": "^4.23.15",
     "unpdf": "^2.2.3",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.7"
@@ -36,7 +37,9 @@
     "eslint": "^9",
     "eslint-config-next": "15.5.29",
     "tailwindcss": "4.1.18",
-    "tsx": "^4.23.15",
     "typescript": "^5"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }
