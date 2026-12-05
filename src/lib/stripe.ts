@@ -12,3 +12,5 @@ export function stripe(): Stripe {
 }
 
 export const METER_EVENT_NAME = "tonnes_verified";
+/** Second meter: euros of CBAM cost the importer saved on verified shipments (success fee). */
+export const SAVINGS_METER_EVENT_NAME = "cbam_savings_eur";

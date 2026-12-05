@@ -40,13 +40,19 @@ The only code path that creates a Stripe meter event is `POST /api/shipments/:id
 ## Stripe products used
 | Product | Use |
 |---|---|
-| **Billing Meter** `tonnes_verified` (sum) | One event per verified shipment |
-| **Metered, graduated tiered Price** | €0.60/t up to 5,000 t, then €0.40/t |
-| **Subscription** (`send_invoice`, net 30) | Bills the German importer monthly |
+| **Billing Meter** `tonnes_verified` (sum) | One event per verified shipment (platform fee basis) |
+| **Billing Meter** `cbam_savings_eur` (sum) | Euros of CBAM cost the importer avoided on that shipment: (default + mark-up − verified) × tonnes × certificate price |
+| **Metered, graduated tiered Price** (tonnes) | Platform fee: €0.60/t up to 5,000 t, then €0.40/t (the floor, billed even when there is no saving) |
+| **Metered, graduated tiered Price** (savings, `unit_amount_decimal`) | Success fee: 10% of the first €100,000 saved per month, 6% above |
+| **Subscription** (`send_invoice`, net 30) | Bills the German importer monthly, both prices on one invoice |
 | **Checkout** | €5,000 annual commitment paid by card |
-| **Billing Credit Grant** | Created from the Checkout payment in the webhook; drawn down by metered usage |
+| **Billing Credit Grant** | Created from the Checkout payment in the webhook; drawn down by both metered prices |
+| **Hosted invoice page** | Pays what the credit doesn't cover, by card |
+| **Payment Link** | €1,500 one-off readiness check for a new supplier mill (shareable, e.g. by email to procurement) |
 | **Invoice preview + credit balance summary** | Shows the importer what is due and what credit remains |
-| **Webhooks** | `checkout.session.completed` creates the credit grant; `invoice.paid` unlocks the CBAM report |
+| **Webhooks** | `checkout.session.completed` creates the credit grant (or records a Payment Link sale); `invoice.paid` unlocks the CBAM report |
+
+Why this pricing: the per-tonne fee alone was €0.60 on a ~€155–169 saving per tonne (about 0.4% of the value). The success fee ties our revenue to the saving we prove, the importer keeps about 88–93%, and it grows by itself as the mark-up rises (10% → 20% → 30% in 2026–2028). Verified at 1,000 t and €154,790 saved, Stripe bills €600 + €10,000 + €3,287.40 = €13,887.40.
 
 ## Run it locally
 Requirements: Node 20+, the [Stripe CLI](https://github.com/stripe/stripe-cli/releases/latest), a Stripe **sandbox** account.

@@ -1,5 +1,5 @@
 import Stripe from "stripe";
-import { db, log } from "@/lib/db";
+import { db, getSetting, log } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import { PRICING } from "@/lib/cbam";
 import type { ImporterRow } from "@/lib/queries";
@@ -35,6 +35,13 @@ export async function POST(req: Request) {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
+      if (session.metadata?.purpose === "onboarding" || (session.payment_link && session.payment_link === getSetting("onboarding_link_id"))) {
+        // One-off sale through the Payment Link: no credit, just record who bought a supplier readiness check.
+        const buyer = session.customer_details?.name ?? session.customer_details?.email ?? "a customer";
+        summary = `Payment Link paid: supplier readiness check ${fmt(session.amount_total)} by ${buyer}`;
+        log("stripe", `New supplier onboarding bought via Payment Link (${fmt(session.amount_total)}, ${buyer})`);
+        break;
+      }
       summary = `Checkout paid: ${fmt(session.amount_total)}`;
       // Turn the prepayment into a credit that metered usage draws down.
       const grantId = await grantCommitmentCredit(session);

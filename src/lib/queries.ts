@@ -1,7 +1,7 @@
-import { db } from "./db";
+import { db, getSetting } from "./db";
 import {
   ruleFor, DEFAULTS_7208, CERT_PRICE_EUR, defaultWithMarkup, costPerTonneDefault, costPerTonneActual,
-  grossSavingPerTonne, serviceFeeEur,
+  grossSavingPerTonne, serviceFeeEur, successFeeEur,
 } from "./cbam";
 
 export interface MonthRow {
@@ -34,10 +34,12 @@ export function getState() {
       cost_default_eur: costPerTonneDefault(country, 2026) * s.tonnes,
       cost_actual_eur: s.status === "verified" ? costPerTonneActual(see, 2026) * s.tonnes : null,
       gross_saving_eur: s.status === "verified" ? grossSavingPerTonne(see, country, 2026) * s.tonnes : 0,
-      service_fee_eur: s.status === "verified" ? serviceFeeEur(s.tonnes) : 0,
+      platform_fee_eur: s.status === "verified" ? serviceFeeEur(s.tonnes) : 0,
+      success_fee_eur: s.status === "verified" ? successFeeEur(Math.round(grossSavingPerTonne(see, country, 2026) * s.tonnes)) : 0,
     };
-  });
+  }).map((s) => ({ ...s, service_fee_eur: s.platform_fee_eur + s.success_fee_eur }));
   const verifiedTonnes = shipments.filter((s) => s.status === "verified").reduce((n, s) => n + s.tonnes, 0);
+  const savedEur = shipments.reduce((n, s) => n + Math.round(s.gross_saving_eur), 0);
   const events = d.prepare("SELECT stripe_id, type, summary, received_at FROM webhook_events ORDER BY id DESC LIMIT 30").all();
   const appLog = d.prepare("SELECT at, actor, message FROM app_log ORDER BY id DESC LIMIT 40").all();
 
@@ -49,9 +51,12 @@ export function getState() {
     shipments,
     totals: {
       verified_tonnes: verifiedTonnes,
-      service_fee_eur: serviceFeeEur(verifiedTonnes),
+      platform_fee_eur: serviceFeeEur(verifiedTonnes),
+      success_fee_eur: successFeeEur(savedEur),
+      service_fee_eur: serviceFeeEur(verifiedTonnes) + successFeeEur(savedEur),
       gross_saving_eur: shipments.reduce((n, s) => n + s.gross_saving_eur, 0),
     },
+    onboardingLinkUrl: getSetting("onboarding_link_url") ?? null,
     rule: {
       ...ruleFor(country),
       default_with_markup_2026: defaultWithMarkup(country, 2026),
