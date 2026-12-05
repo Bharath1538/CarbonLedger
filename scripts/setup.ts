@@ -191,14 +191,17 @@ function seedDemoData(importer: StripeIds, importer2: StripeIds) {
   return { millId, mill2Id, importerId, importer2Id };
 }
 
-/** Demo log-ins: one per role, plus a second mill, importer and verifier. Random passwords,
- *  printed once and written to data/demo-accounts.txt (git-ignored). */
+/** Demo log-ins: one per role, plus a second mill, importer and verifier. Random passwords, or the one
+ *  DEMO_PASSWORD (for a host without a disk, where setup runs on every start and random ones would keep
+ *  changing). Printed once and written to data/demo-accounts.txt (git-ignored). */
 function seedDemoUsers(ids: ReturnType<typeof seedDemoData>) {
   const d = db();
   const add = d.prepare("INSERT INTO users (email, password_hash, name, role, mill_id, importer_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const lines: string[] = [];
+  const fixed = (process.env.DEMO_PASSWORD ?? "").trim();
+  if (fixed && fixed.length < 10) throw new Error("DEMO_PASSWORD must be at least 10 characters");
   const user = (email: string, name: string, role: string, millId: number | null, importerId: number | null) => {
-    const password = crypto.randomBytes(9).toString("base64url");
+    const password = fixed || crypto.randomBytes(9).toString("base64url");
     const id = Number(add.run(email, bcrypt.hashSync(password, 12), name, role, millId, importerId, new Date().toISOString()).lastInsertRowid);
     lines.push(`${role.padEnd(9)} ${email.padEnd(30)} ${password}   (${name})`);
     return id;
