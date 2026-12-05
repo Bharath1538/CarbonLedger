@@ -9,7 +9,7 @@
 //   production       Manufacturing Journal vouchers (Stock Journal in manufacturing mode): items produced
 //   by-product sold  Delivery Note vouchers for the tar item
 // Tally identifies items by name, so the mill maps its stock item names to our material codes once.
-import { addProduction, monthRange, normUom, STOCKED, type ErpExtract, type ErpProductionDay } from "./common";
+import { addProduction, ItemCollector, monthRange, normUom, STOCKED, type ErpExtract, type ErpItem, type ErpProductionDay } from "./common";
 
 export interface TallyConfig {
   url: string; // e.g. http://localhost:9000
@@ -52,7 +52,7 @@ const TYPES = ["Receipt Note", "Physical Stock", "Manufacturing Journal", "Deliv
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const ymd = (d: string) => d.replace(/-/g, "");
 
-export function buildRequest(cfg: TallyConfig, from: string, to: string): string {
+export function buildRequest(cfg: Pick<TallyConfig, "company">, from: string, to: string): string {
   const filter = TYPES.map((t) => `$VoucherTypeName = "${t}"`).join(" OR ");
   return `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>${COLLECTION}</ID></HEADER>
 <BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${esc(cfg.company)}</SVCURRENTCOMPANY>
@@ -77,15 +77,39 @@ export function qtyUnit(s: string): { qty: number; uom: string } {
   return m ? { qty: Number(m[1].replace(/,/g, "")), uom: m[2].trim() } : { qty: NaN, uom: "" };
 }
 
-export async function fetchTallyMonth(cfg: TallyConfig, month: string): Promise<ErpExtract> {
-  const { start, end, prevEnd } = monthRange(month);
-  // From the previous month end, so the opening stockyard survey is included.
-  const res = await fetch(cfg.url, { method: "POST", headers: { "Content-Type": "text/xml" }, body: buildRequest(cfg, prevEnd, end) })
+async function fetchVouchers(cfg: Pick<TallyConfig, "url" | "company">, from: string, to: string): Promise<string> {
+  const res = await fetch(cfg.url, { method: "POST", headers: { "Content-Type": "text/xml" }, body: buildRequest(cfg, from, to) })
     .catch(() => { throw new Error(`Cannot reach Tally at ${cfg.url}. Is TallyPrime open with the HTTP server (port 9000) enabled?`); });
   if (!res.ok) throw new Error(`Tally: HTTP ${res.status}`);
   const xml = await res.text();
   const err = val(xml, "LINEERROR");
   if (err) throw new Error(`Tally: ${err}`);
+  return xml;
+}
+
+const SEEN_IN: Record<string, string> = {
+  "Receipt Note": "received from supplier", "Physical Stock": "stock count",
+  "Manufacturing Journal": "produced", "Delivery Note": "delivered to customer",
+};
+
+/** Every stock item used in the window, with its units and how it moved (input for the mapping suggestion). */
+export async function discoverTallyItems(cfg: Pick<TallyConfig, "url" | "company">, from: string, to: string): Promise<ErpItem[]> {
+  const xml = await fetchVouchers(cfg, from, to);
+  const items = new ItemCollector();
+  for (const v of blocks(xml, "VOUCHER")) {
+    const type = val(v, "VOUCHERTYPENAME");
+    for (const e of blocks(v, type === "Manufacturing Journal" ? "INVENTORYENTRIESIN.LIST" : "ALLINVENTORYENTRIES.LIST")) {
+      const name = val(e, "STOCKITEMNAME");
+      items.add(name, name, qtyUnit(val(e, "ACTUALQTY")).uom, SEEN_IN[type] ?? type, val(v, "PARTYLEDGERNAME"));
+    }
+  }
+  return items.list();
+}
+
+export async function fetchTallyMonth(cfg: TallyConfig, month: string): Promise<ErpExtract> {
+  const { start, end, prevEnd } = monthRange(month);
+  // From the previous month end, so the opening stockyard survey is included.
+  const xml = await fetchVouchers(cfg, prevEnd, end);
 
   const skipped: string[] = [];
   const receipts: ErpExtract["receipts"] = [];

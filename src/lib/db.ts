@@ -76,6 +76,9 @@ export function db(): Database.Database {
     } else {
       d.exec(SCHEMA);
     }
+    // Added later: who wrote the note on a decision ("mill", or "ai" / "ai_edited" for AI drafts the mill approved).
+    const cols = d.prepare("PRAGMA table_info(resolutions)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "note_source")) d.exec("ALTER TABLE resolutions ADD COLUMN note_source TEXT NOT NULL DEFAULT 'mill'");
     globalForDb.__clDb = d;
   }
   return globalForDb.__clDb;

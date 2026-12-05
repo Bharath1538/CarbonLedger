@@ -12,7 +12,8 @@ import { MATERIAL, MATERIALS, CO2_PER_C, carbonPerUnit, type Material } from "./
 import type { Pack, Receipt } from "./parse";
 
 export interface IssueAction { id: string; label: string; detail: string }
-export interface Resolution { key: string; action: string; note: string; actor: string; at: string }
+export type NoteSource = "mill" | "ai" | "ai_edited";
+export interface Resolution { key: string; action: string; note: string; actor: string; at: string; note_source?: NoteSource }
 export interface Issue {
   key: string;
   code: "DUPLICATE" | "UNIT" | "NOT_WEIGHED" | "NO_CERT" | "STOCK_MISSING" | "METER_GAP" | "UNKNOWN" | "PROD_GAP";
@@ -26,7 +27,9 @@ export interface Issue {
 }
 
 const T_UNITS: Record<string, number> = { T: 1, MT: 1, TON: 1, TONNE: 1, KG: 0.001 };
-const GUIDE_GAPS = "EU CBAM Guidance No. 3, §4.10.3: substitute data must be conservative";
+// Legal basis: Implementing Regulation (EU) 2025/2547, Annex II point A.2(5) ("substitute data shall consist of
+// conservative estimates"); the method per gap type follows the Commission's Guidance No. 3, §4.10.3.
+const GUIDE_GAPS = "Reg. (EU) 2025/2547 Annex II A.2(5) and EU CBAM Guidance No. 3 §4.10.3: substitute data must be conservative";
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
 const stdev = (xs: number[]) => {
@@ -49,23 +52,26 @@ function tonnes(r: Receipt): number | null {
 }
 const isTruck = (r: Receipt) => r.ticket.startsWith("WB-");
 
-/** Average of comparable weighed truck loads + one standard deviation (conservative estimate). */
-function truckEstimate(pack: Pack, r: Receipt, excludeGr: Set<string>): number {
+/** Comparable weighed truck loads and their average + one standard deviation (conservative estimate). */
+export function truckStats(pack: Pack, r: Receipt, excludeGr: Set<string>) {
   const loads = pack.receipts
     .filter((x) => x.material === r.material && isTruck(x) && x.gr_no !== r.gr_no && !excludeGr.has(x.gr_no))
     .map(tonnes)
     .filter((q): q is number => q != null);
   const med = median(loads);
   const normal = loads.filter((q) => q < med * 10); // ignore unit errors when estimating
-  return mean(normal) + stdev(normal);
+  return { n: normal.length, ignored: loads.length - normal.length, mean: mean(normal), sd: stdev(normal), estimate: mean(normal) + stdev(normal) };
 }
+const truckEstimate = (pack: Pack, r: Receipt, excludeGr: Set<string>) => truckStats(pack, r, excludeGr).estimate;
+export const truckMedian = (pack: Pack, material: string) =>
+  median(pack.receipts.filter((r) => r.material === material && isTruck(r)).map(tonnes).filter((q): q is number => q != null));
 
 function highestCert(pack: Pack, material: string): number | null {
   const vals = pack.certs.filter((c) => c.material === material && Number.isFinite(c.value)).map((c) => c.value);
   return vals.length ? Math.max(...vals) : null;
 }
 
-function meterStats(pack: Pack) {
+export function meterStats(pack: Pack) {
   const [y, m] = pack.month.split("-").map(Number);
   const days = new Date(y, m, 0).getDate();
   const byDate = new Map(pack.meter.map((r) => [r.date, r]));
@@ -77,7 +83,7 @@ function meterStats(pack: Pack) {
     if (row && row.volume_nm3 != null && row.status.toUpperCase() === "OK") valid.push(row.volume_nm3);
     else missing.push(date);
   }
-  return { valid, missing, fill: mean(valid) + stdev(valid), meterId: pack.meter[0]?.meter_id ?? "NG-MAIN-01" };
+  return { valid, missing, mean: mean(valid), sd: stdev(valid), fill: mean(valid) + stdev(valid), meterId: pack.meter[0]?.meter_id ?? "NG-MAIN-01" };
 }
 
 export function detectIssues(pack: Pack): Issue[] {

@@ -6,10 +6,10 @@ import { db, log } from "../db";
 import { detectKind, PackError } from "../datapack/parse";
 import { excelToCsv, isExcel } from "../datapack/csv";
 import { importPack, type IncomingFile } from "../datapack/store";
-import { toPackFiles, type ErpExtract } from "./common";
+import { lastEndedMonths, toPackFiles, type ErpExtract, type ErpItem } from "./common";
 import { fetchOdooMonth, pingOdoo } from "./odoo";
-import { EXAMPLE_TALLY_ITEMS, fetchTallyMonth, itemMapText, parseItemMap } from "./tally";
-import { EXAMPLE_SAP_ITEMS, fetchSapMonth, pingSap, type SapConfig } from "./sap";
+import { discoverTallyItems, EXAMPLE_TALLY_ITEMS, fetchTallyMonth, itemMapText, parseItemMap } from "./tally";
+import { discoverSapItems, EXAMPLE_SAP_ITEMS, fetchSapMonth, pingSap, type SapConfig } from "./sap";
 
 export type Source = "upload" | "odoo" | "tally" | "sap";
 const NAME: Record<Source, string> = { upload: "file upload", odoo: "Odoo", tally: "Tally", sap: "SAP" };
@@ -60,6 +60,31 @@ function lastMonth(): string {
   return d.toISOString().slice(0, 7);
 }
 
+/** SAP address + sign-in from the form. A blank password/key keeps the saved one, if the address and user are unchanged. */
+function sapAccess(millId: number, input: Extract<ConnectionInput, { source: "sap" }>): Omit<SapConfig, "items"> {
+  if (input.authType === "user" && !input.user) throw new ConnectionError("Enter the SAP communication user");
+  const prev = row(millId);
+  const prevCfg = prev?.source === "sap" ? (JSON.parse(prev.config_json) as SapConfig) : null;
+  const prevAuth = prevCfg?.auth as { apiKey?: string; user?: string; password?: string } | undefined;
+  const same = prevCfg?.url === input.url && (input.authType === "apikey" ? Boolean(prevAuth?.apiKey) : prevAuth?.user === input.user);
+  const secret = input.secret || (same ? (input.authType === "apikey" ? prevAuth?.apiKey : prevAuth?.password) ?? "" : "");
+  if (!secret) throw new ConnectionError(input.authType === "apikey" ? "Paste the API key" : "Enter the communication user's password");
+  return { url: input.url, plant: input.plant, auth: input.authType === "apikey" ? { apiKey: secret } : { user: input.user, password: secret } };
+}
+
+/** Items the ERP actually used in the last six closed months, for the AI mapping suggestion. Nothing is saved. */
+export async function discoverItems(millId: number, input: ConnectionInput): Promise<{ source: "Tally" | "SAP"; from: string; to: string; items: ErpItem[] }> {
+  const { from, to } = lastEndedMonths(6);
+  try {
+    if (input.source === "tally") return { source: "Tally", from, to, items: await discoverTallyItems({ url: input.url, company: input.company }, from, to) };
+    if (input.source === "sap") return { source: "SAP", from, to, items: await discoverSapItems(sapAccess(millId, input), from, to) };
+  } catch (err) {
+    if (err instanceof ConnectionError) throw err;
+    throw new ConnectionError((err as Error).message);
+  }
+  throw new ConnectionError("Item suggestions are for Tally and SAP (Odoo uses each product's Internal Reference)");
+}
+
 /** Test the connection first; save it only if it works. Returns a message for the mill. */
 export async function saveConnection(millId: number, input: ConnectionInput): Promise<string> {
   let config: OdooStored | TallyStored | SapConfig | Record<string, never> = {};
@@ -79,15 +104,7 @@ export async function saveConnection(millId: number, input: ConnectionInput): Pr
   } else if (input.source === "sap") {
     let items: Record<string, string>;
     try { items = parseItemMap(input.items); } catch (err) { throw new ConnectionError((err as Error).message); }
-    if (input.authType === "user" && !input.user) throw new ConnectionError("Enter the SAP communication user");
-    // A blank password/key keeps the saved one, if the address and user are unchanged.
-    const prev = row(millId);
-    const prevCfg = prev?.source === "sap" ? (JSON.parse(prev.config_json) as SapConfig) : null;
-    const prevAuth = prevCfg?.auth as { apiKey?: string; user?: string; password?: string } | undefined;
-    const same = prevCfg?.url === input.url && (input.authType === "apikey" ? Boolean(prevAuth?.apiKey) : prevAuth?.user === input.user);
-    const secret = input.secret || (same ? (input.authType === "apikey" ? prevAuth?.apiKey : prevAuth?.password) ?? "" : "");
-    if (!secret) throw new ConnectionError(input.authType === "apikey" ? "Paste the API key" : "Enter the communication user's password");
-    const sap: SapConfig = { url: input.url, plant: input.plant, items, auth: input.authType === "apikey" ? { apiKey: secret } : { user: input.user, password: secret } };
+    const sap: SapConfig = { ...sapAccess(millId, input), items };
     config = sap;
     await pingSap(sap).catch((err: Error) => { throw new ConnectionError(err.message); });
     const month = lastMonth();

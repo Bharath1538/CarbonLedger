@@ -24,6 +24,92 @@ const OPTIONS: { id: Source; title: string; text: string; disabled?: boolean }[]
   { id: "sap", title: "SAP S/4HANA", text: "Read through SAP's standard APIs with a communication user (Cloud or on-premise)." },
 ];
 
+const CODE_OPTIONS = ["COKCOAL", "PCICOAL", "COKEPUR", "LIMEST", "DOLO", "SCRAP", "IRONORE", "NATGAS", "HOTMETAL", "CRUDE", "HRC", "TAR"];
+interface Suggestion {
+  key: string; label: string; units: string[]; seenIn: string[]; lines: number;
+  code: string | null; confidence: "high" | "medium" | "low"; reason: string; warning: string;
+}
+const CONF_STYLE: Record<Suggestion["confidence"], [string, string]> = {
+  high: ["var(--ok-bg)", "var(--ok)"], medium: ["var(--warn-bg)", "var(--warn)"], low: ["var(--bad-bg)", "var(--bad)"],
+};
+
+/** AI-suggested item -> material code mapping. The mill reviews each line; only then is the text mapping filled in. */
+function ItemSuggestions({ erp, body, onUse }: { erp: string; body: () => object; onUse: (text: string) => void }) {
+  const [rows, setRows] = useState<Suggestion[] | null>(null);
+  const [meta, setMeta] = useState<{ from: string; to: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function suggest() {
+    setBusy(true); setErr(null);
+    try {
+      const res = await postJson("/api/connection/suggest-items", body());
+      setRows(res.suggestions);
+      setMeta({ from: res.from, to: res.to });
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const setCode = (key: string, code: string) => setRows((rs) => rs?.map((r) => (r.key === key ? { ...r, code: code || null } : r)) ?? null);
+  const mapped = rows?.filter((r) => r.code) ?? [];
+
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-line bg-chip/50 p-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={suggest}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M8 1.5 9.3 5.7 13.5 7 9.3 8.3 8 12.5 6.7 8.3 2.5 7l4.2-1.3L8 1.5ZM13 11.5l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5.5-1.5Z" />
+          </svg>
+          {busy ? `Reading ${erp} items…` : rows ? "Suggest again" : `Suggest the mapping with AI`}
+        </button>
+        <span className="text-xs text-muted">Reads the items {erp} actually used in the last six closed months and suggests a code for each. You check every line.</span>
+      </div>
+      {err ? <p className="text-sm text-bad">{err}</p> : null}
+      {rows ? (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-sm">
+              <thead className="text-left">
+                <tr><th className="py-2">{erp} item</th><th>How it moved</th><th>Unit</th><th>Material code</th><th>Confidence</th><th>Why</th></tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.key} className="border-t border-line align-top">
+                    <td className="py-2"><div className="font-medium">{r.label}</div>{r.label !== r.key ? <div className="font-mono text-xs text-muted">{r.key}</div> : null}</td>
+                    <td className="py-2 text-xs text-ink-2">{r.seenIn.join(", ")} · {r.lines} line{r.lines === 1 ? "" : "s"}</td>
+                    <td className="py-2 font-mono text-xs">{r.units.join(", ") || "—"}</td>
+                    <td className="py-2">
+                      <select aria-label={`Material code for ${r.label}`} className="input !w-auto !py-1 font-mono text-xs" value={r.code ?? ""} onChange={(e) => setCode(r.key, e.target.value)}>
+                        <option value="">Not a production material</option>
+                        {CODE_OPTIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </td>
+                    <td className="py-2"><span className="badge" style={{ background: CONF_STYLE[r.confidence][0], color: CONF_STYLE[r.confidence][1] }}>{r.confidence}</span></td>
+                    <td className="py-2 text-xs text-ink-2">
+                      {r.reason}
+                      {r.warning ? <div className="mt-0.5 font-medium text-bad">Check: {r.warning}</div> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className="btn" disabled={!mapped.length} onClick={() => onUse(mapped.map((r) => `${r.key} = ${r.code}`).join("\n"))}>
+              Use these {mapped.length} mappings
+            </button>
+            <span className="text-xs text-muted">
+              Items from {meta?.from} to {meta?.to}. AI suggestions, checked by code for unit and movement; you decide. Nothing is saved until you connect.
+            </span>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function previousMonth() {
   const d = new Date();
   d.setDate(0);
@@ -172,7 +258,7 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
           <>
             <ol className="list-decimal pl-5 text-sm text-ink-2">
               <li>Your SAP team creates a <b>communication user</b> and a <b>communication arrangement</b> that exposes the standard APIs
-                <code> API_MATERIAL_DOCUMENT_SRV</code>, <code>API_PHYSICAL_INVENTORY_DOC_SRV</code> and (for supplier names) <code>API_BUSINESS_PARTNER</code>. Read access is enough.</li>
+                <code> API_MATERIAL_DOCUMENT_SRV</code>, <code>API_PHYSICAL_INVENTORY_DOC_SRV</code>, and optionally <code>API_BUSINESS_PARTNER</code> (supplier names) and <code>API_PRODUCT_SRV</code> (material descriptions, for the AI mapping suggestion). Read access is enough.</li>
               <li>Enter the API address, your plant, and the user. We test it before saving; the password never leaves our server.</li>
               <li>Tell us which SAP material number is which material (one per line: <code>material number = CODE</code>).</li>
             </ol>
@@ -200,6 +286,8 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
                   value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
               </label>
             </div>
+            <ItemSuggestions erp="SAP" onUse={(items) => setForm((f) => ({ ...f, items }))}
+              body={() => ({ source: "sap", url: form.url, plant: form.plant, items: form.items, authType: form.authType, user: form.user, secret: form.secret })} />
             <label className="flex flex-col gap-1"><span className="label">SAP material numbers → material codes</span>
               <textarea id="sap-items" className="input min-h-40 font-mono text-xs" value={form.items} onChange={(e) => setForm({ ...form, items: e.target.value })} />
             </label>
@@ -219,6 +307,8 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
                 <input id="tally-company" className="input" placeholder="Kaveri Steel Ltd" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} />
               </label>
             </div>
+            <ItemSuggestions erp="Tally" onUse={(items) => setForm((f) => ({ ...f, items }))}
+              body={() => ({ source: "tally", url: form.url, company: form.company, items: form.items })} />
             <label className="flex flex-col gap-1"><span className="label">Stock items → material codes</span>
               <textarea id="tally-items" className="input min-h-40 font-mono text-xs" value={form.items} onChange={(e) => setForm({ ...form, items: e.target.value })} />
             </label>

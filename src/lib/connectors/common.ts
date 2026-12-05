@@ -19,6 +19,40 @@ export interface ErpExtract {
   skipped: string[];
 }
 
+/** One item as the ERP holds it, with how it moved: input for the AI's code suggestion (setup only). */
+export interface ErpItem {
+  key: string; // what the mapping uses: Tally stock item name / SAP material number
+  label: string; // human description (same as key for Tally)
+  units: string[]; // normalised units seen (T, KG, NM3, ...)
+  seenIn: string[]; // e.g. "received from supplier", "produced", "delivered to customer", "stock count"
+  parties: string[]; // a few suppliers / customers, as context
+  lines: number;
+}
+
+/** Collects distinct ERP items while a connector walks its documents. */
+export class ItemCollector {
+  private items = new Map<string, ErpItem>();
+  add(key: string, label: string, unit: string, seenIn: string, party = "") {
+    if (!key) return;
+    const it = this.items.get(key) ?? { key, label: label || key, units: [], seenIn: [], parties: [], lines: 0 };
+    if (!it.label || it.label === key) it.label = label || key;
+    const u = normUom(unit);
+    if (u && !it.units.includes(u)) it.units.push(u);
+    if (!it.seenIn.includes(seenIn)) it.seenIn.push(seenIn);
+    if (party && it.parties.length < 3 && !it.parties.includes(party)) it.parties.push(party);
+    it.lines++;
+    this.items.set(key, it);
+  }
+  list(): ErpItem[] { return [...this.items.values()].sort((a, b) => b.lines - a.lines); }
+}
+
+/** The last `n` ended months, oldest first: the window item discovery reads. */
+export function lastEndedMonths(n: number, today = new Date()): { from: string; to: string } {
+  const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 0)); // last day of previous month
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - (n - 1), 1));
+  return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
+}
+
 /** Materials whose stock the stockyard survey covers (everything bought by the tonne). */
 export const STOCKED = MATERIALS.filter((m) => m.role !== "output" && m.unit === "t").map((m) => m.code);
 export const isProductionMaterial = (code: string) => code in MATERIAL;
