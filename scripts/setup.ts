@@ -97,6 +97,11 @@ async function ensureSavingsPrice(meterId: string): Promise<string> {
 async function ensureOnboardingLink(): Promise<{ id: string; url: string }> {
   const s = stripe();
   const appUrl = process.env.APP_URL ?? "http://localhost:3000";
+  // Reuse this site's link (a host without a disk runs setup on every start and would otherwise make a new one each time).
+  for await (const link of s.paymentLinks.list({ active: true, limit: 100 })) {
+    const back = link.after_completion?.type === "redirect" ? link.after_completion.redirect?.url ?? "" : "";
+    if (link.metadata?.purpose === "onboarding" && link.metadata?.app === "carbonledger" && back.startsWith(appUrl)) return { id: link.id, url: link.url };
+  }
   const product = await s.products.create({
     name: "New supplier mill: CBAM readiness check",
     description: "One-off: connect a new non-EU supplier mill, check its first month-end data pack against EU rules, and prepare it for an accredited verifier. Export of services.",
