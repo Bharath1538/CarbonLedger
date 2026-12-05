@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { rateLimit } from "@/lib/rateLimit";
 import type Stripe from "stripe";
-import { db } from "@/lib/db";
+import { db, getSetting } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import type { ImporterRow } from "@/lib/queries";
 
@@ -67,6 +67,16 @@ export async function GET(req: Request) {
     const cashCollected = payments.filter((p) => p.paid && p.status === "succeeded").reduce((n, p) => n + p.amount, 0);
     const usageBilled = invoiceRows.filter((i) => i.status === "paid").reduce((n, i) => n + i.subtotal, 0);
 
+    // Revenue by payment level, straight from Stripe objects.
+    const succeeded = payments.filter((p) => p.paid && p.status === "succeeded");
+    const commitmentCash = succeeded.filter((p) => /annual commitment/i.test(p.description ?? "")).reduce((n, p) => n + p.amount, 0);
+    const billed = invoices.data.filter((i) => i.status === "paid" || i.status === "open");
+    const lineSum = (re: RegExp) => billed.reduce((n, i) => n + i.lines.data.filter((l) => re.test(l.description ?? "")).reduce((m, l) => m + l.amount, 0), 0);
+    const linkId = getSetting("onboarding_link_id");
+    const onboarding = linkId
+      ? (await s.checkout.sessions.list({ payment_link: linkId, status: "complete", limit: 100 })).data.filter((x) => x.payment_status === "paid")
+      : [];
+
     return NextResponse.json({
       payments,
       invoices: invoiceRows,
@@ -76,6 +86,13 @@ export async function GET(req: Request) {
         credit_remaining: creditAvailable, // prepaid but not yet used (EUR cents)
         balance_available: balance.available.map((b) => ({ amount: b.amount, currency: b.currency })),
         balance_pending: balance.pending.map((b) => ({ amount: b.amount, currency: b.currency })),
+      },
+      streams: {
+        commitment: commitmentCash, // Checkout: prepaid annual commitment (becomes a credit grant)
+        platform_fee: lineSum(/per tonne/i), // meter tonnes_verified, on finalized invoices
+        success_fee: lineSum(/savings share/i), // meter cbam_savings_eur, on finalized invoices
+        onboarding: onboarding.reduce((n, x) => n + (x.amount_total ?? 0), 0), // Payment Link sales
+        onboarding_count: onboarding.length,
       },
     });
   } catch (err) {

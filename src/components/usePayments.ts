@@ -16,6 +16,7 @@ export interface PaymentsData {
     cash_collected: number; usage_billed: number; credit_remaining: number;
     balance_available: { amount: number; currency: string }[]; balance_pending: { amount: number; currency: string }[];
   };
+  streams: { commitment: number; platform_fee: number; success_fee: number; onboarding: number; onboarding_count: number };
 }
 
 /** Loads payments/invoices from Stripe; reloads whenever `trigger` changes (e.g. a new webhook). */
