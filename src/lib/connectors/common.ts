@@ -19,6 +19,16 @@ export interface ErpExtract {
   skipped: string[];
 }
 
+/** Why an ERP call failed. "auth": login refused or settings wrong, the mill must reconnect.
+ *  "unreachable": the ERP could not be reached, try again later. "other": anything else. */
+export type ErpFailure = "auth" | "unreachable" | "other";
+export class ErpError extends Error {
+  constructor(message: string, readonly kind: ErpFailure) { super(message); }
+}
+export const failureOf = (err: unknown): ErpFailure => (err instanceof ErpError ? err.kind : "other");
+/** An ERP that does not answer within this time counts as unreachable (real TallyPrime can hang for minutes). */
+export const ERP_TIMEOUT_MS = Number(process.env.CL_ERP_TIMEOUT_MS) || 120_000;
+
 /** Materials whose stock the stockyard survey covers (everything bought by the tonne). */
 export const STOCKED = MATERIALS.filter((m) => m.role !== "output" && m.unit === "t").map((m) => m.code);
 export const isProductionMaterial = (code: string) => code in MATERIAL;

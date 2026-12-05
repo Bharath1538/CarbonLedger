@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { postJson } from "@/components/useAppState";
 
 type Source = "upload" | "odoo" | "tally" | "sap";
+type SapAuth = "oauth" | "user" | "apikey";
 const ERP_NAME: Record<Source, string> = { upload: "file upload", odoo: "Odoo", tally: "Tally", sap: "SAP" };
 interface Connection {
   source: Source;
@@ -12,16 +13,24 @@ interface Connection {
   lastSyncAt: string | null;
   odoo: { url: string; database: string; keyHint: string } | null;
   tally: { url: string; company: string; items: string } | null;
-  sap: { url: string; plant: string; items: string; authType: "user" | "apikey"; user: string; secretHint: string } | null;
+  sap: { url: string; plant: string; items: string; authType: SapAuth; user: string; secretHint: string } | null;
   exampleTallyItems: string;
   exampleSapItems: string;
+  sync: SyncState | null;
 }
+type RunStatus = "waiting_files" | "no_data" | "unreachable" | "auth_failed" | "error";
+interface SyncState {
+  autoSync: boolean; syncDay: number; needsReconnect: boolean; lastError: string | null;
+  lastMonth: string; lastMonthImported: boolean; nextRun: string | null;
+  runs: { month: string; status: RunStatus; detail: string; attempts: number; checked_at: string; late: boolean }[];
+}
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 const OPTIONS: { id: Source; title: string; text: string; disabled?: boolean }[] = [
   { id: "upload", title: "Upload files", text: "Export the five month-end files yourself (CSV, Excel or PDF certificates)." },
   { id: "odoo", title: "Odoo", text: "Connect your Odoo (19 or later) with an API key you create in Odoo." },
   { id: "tally", title: "Tally", text: "Read from TallyPrime on your network (HTTP server, port 9000)." },
-  { id: "sap", title: "SAP S/4HANA", text: "Read through SAP's standard APIs with a communication user (Cloud or on-premise)." },
+  { id: "sap", title: "SAP S/4HANA", text: "Sign in with SAP and approve read access, or use a communication user (Cloud or on-premise)." },
 ];
 
 function previousMonth() {
@@ -31,10 +40,12 @@ function previousMonth() {
 }
 
 /** Mill chooses where month-end data comes from, connects an ERP, and syncs a month. */
-export default function DataSource({ onSource, onImported }: { onSource: (s: Source) => void; onImported: (month: string) => void }) {
+export default function DataSource({ onSource, onImported, onUploadInstead }: {
+  onSource: (s: Source) => void; onImported: (month: string) => void; onUploadInstead: () => void;
+}) {
   const [conn, setConn] = useState<Connection | null>(null);
   const [choice, setChoice] = useState<Source>("upload");
-  const [form, setForm] = useState({ url: "", database: "", apiKey: "", company: "", items: "", plant: "", authType: "user" as "user" | "apikey", user: "", secret: "" });
+  const [form, setForm] = useState({ url: "", database: "", apiKey: "", company: "", items: "", plant: "", authType: "oauth" as SapAuth, user: "", secret: "" });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [month, setMonth] = useState(previousMonth());
@@ -52,7 +63,7 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
       company: c.tally?.company ?? "",
       items: c.tally?.items ?? c.sap?.items ?? (c.source === "sap" ? c.exampleSapItems : c.exampleTallyItems),
       plant: c.sap?.plant ?? "",
-      authType: c.sap?.authType ?? "user",
+      authType: c.sap?.authType ?? "oauth",
       user: c.sap?.user ?? "",
       secret: "",
     });
@@ -60,6 +71,12 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
 
   useEffect(() => {
     fetch("/api/connection", { cache: "no-store" }).then((r) => r.json()).then((c) => { if (!c.error) apply(c); });
+    // Back from "Sign in with SAP": show the result once, then drop it from the address bar.
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("sapSignIn")) {
+      setMsg({ ok: q.get("sapSignIn") === "ok", text: q.get("msg") ?? "" });
+      window.history.replaceState(null, "", window.location.pathname);
+    }
   }, [apply]);
 
   function choose(s: Source) {
@@ -77,6 +94,11 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
     e.preventDefault();
     setBusy(true); setMsg(null);
     try {
+      if (choice === "sap" && form.authType === "oauth") {
+        const res = await postJson("/api/connection/sap/start", { url: form.url, plant: form.plant, items: form.items, clientId: form.user, clientSecret: form.secret });
+        window.location.href = res.redirect; // the mill logs in on its own SAP page and approves
+        return;
+      }
       const body = choice === "upload" ? { source: choice }
         : choice === "odoo" ? { source: choice, url: form.url, database: form.database, apiKey: form.apiKey }
         : choice === "sap" ? { source: choice, url: form.url, plant: form.plant, items: form.items, authType: form.authType, user: form.user, secret: form.secret }
@@ -112,13 +134,61 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
     }
   }
 
+  async function saveAuto(autoSync: boolean, syncDay: number) {
+    try {
+      const res = await postJson("/api/connection/auto", { autoSync, syncDay });
+      setConn(res.connection);
+    } catch (err) {
+      setSyncMsg({ ok: false, text: (err as Error).message });
+    }
+  }
+
+  async function checkNow(m: string) {
+    setBusy(true); setSyncMsg(null);
+    try {
+      const res = await postJson("/api/connection/pull", { month: m });
+      setConn(res.connection);
+    } catch (err) {
+      setSyncMsg({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Open this ERP's connect form, filled in, with the field to re-enter focused. */
+  function reconnect() {
+    if (!conn) return;
+    choose(conn.source);
+    const oauth = conn.source === "sap" && conn.sap?.authType === "oauth";
+    setMsg({ ok: false, text: conn.source === "tally" ? "Check the Tally address and company, then click Test and save again."
+      : oauth ? "Click Sign in with SAP and approve read access again."
+      : `Enter a new ${conn.source === "odoo" ? "API key" : "password or API key"}, then click Test and save again.` });
+    const field = conn.source === "odoo" ? "odoo-key" : oauth ? "sap-signin" : conn.source === "sap" ? "sap-secret" : "tally-url";
+    setTimeout(() => { const el = document.getElementById(field); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.focus(); }, 50);
+  }
+
+  function addFilesFor(m: string) {
+    setMonth(m);
+    setTimeout(() => { const el = document.getElementById("sync-files"); el?.scrollIntoView({ behavior: "smooth", block: "center" }); el?.focus(); }, 50);
+  }
+
   const erpName = ERP_NAME[conn?.source ?? "upload"];
+  const auto = conn?.sync ?? null;
   const connected = conn && conn.source !== "upload" && conn.source === choice;
   const keyPage = /^https?:\/\/\S+/.test(form.url) ? `${form.url.replace(/\/+$/, "")}/odoo/action-base.action_res_users_my?debug=1` : null;
 
   return (
     <section className="card p-5">
       <h2 className="font-display text-lg font-semibold">Where does your month-end data come from?</h2>
+      {auto?.needsReconnect ? (
+        <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm" style={{ borderColor: "var(--bad)", background: "var(--bad-bg)" }}>
+          <span><b>Reconnect {erpName}.</b> {auto.lastError?.replace(/[.s]*$/, ".")} Automatic sync is paused until you reconnect.</span>
+          <span className="flex flex-wrap gap-2">
+            <button type="button" className="btn" onClick={reconnect}>Reconnect {erpName}</button>
+            <button type="button" className="btn btn-ghost" onClick={onUploadInstead}>Upload files instead</button>
+          </span>
+        </div>
+      ) : null}
       <fieldset className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <legend className="sr-only">Data source</legend>
         {OPTIONS.map((o) => {
@@ -129,7 +199,7 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
               className={`card flex cursor-pointer flex-col gap-1 p-4 text-sm ${o.disabled ? "cursor-not-allowed opacity-60" : ""}`}
               style={active ? { borderColor: "var(--accent)", boxShadow: "0 0 0 1px var(--accent)" } : undefined}
             >
-              <span className="flex items-center gap-2 font-bold">
+              <span className="flex flex-wrap items-center gap-x-2 font-bold">
                 <input type="radio" name="data-source" value={o.id} checked={active} disabled={o.disabled} onChange={() => choose(o.id as Source)} />
                 {o.title}
                 {conn?.source === o.id && o.id !== "upload" ? <span className="text-xs font-normal text-ok">Connected</span> : null}
@@ -170,12 +240,23 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
           </>
         ) : choice === "sap" ? (
           <>
-            <ol className="list-decimal pl-5 text-sm text-ink-2">
-              <li>Your SAP team creates a <b>communication user</b> and a <b>communication arrangement</b> that exposes the standard APIs
-                <code> API_MATERIAL_DOCUMENT_SRV</code>, <code>API_PHYSICAL_INVENTORY_DOC_SRV</code> and (for supplier names) <code>API_BUSINESS_PARTNER</code>. Read access is enough.</li>
-              <li>Enter the API address, your plant, and the user. We test it before saving; the password never leaves our server.</li>
-              <li>Tell us which SAP material number is which material (one per line: <code>material number = CODE</code>).</li>
-            </ol>
+            {form.authType === "oauth" ? (
+              <ol className="list-decimal pl-5 text-sm text-ink-2">
+                <li>Once: your SAP admin registers CarbonLedger as an <b>OAuth 2.0 client</b> for the standard APIs
+                  <code> API_MATERIAL_DOCUMENT_SRV</code>, <code>API_PHYSICAL_INVENTORY_DOC_SRV</code> and <code>API_BUSINESS_PARTNER</code> (read only),
+                  with this redirect address: <code>{typeof window === "undefined" ? "" : `${window.location.origin}/api/connection/sap/callback`}</code>. They give you a client ID and secret.</li>
+                <li>Enter the API address, plant and client, then click <b>Sign in with SAP</b>: you log in on your own SAP page and approve read access.
+                  We never see your SAP password; we keep a renewable token, encrypted.</li>
+                <li>Tell us which SAP material number is which material (one per line: <code>material number = CODE</code>).</li>
+              </ol>
+            ) : (
+              <ol className="list-decimal pl-5 text-sm text-ink-2">
+                <li>Your SAP team creates a <b>communication user</b> and a <b>communication arrangement</b> that exposes the standard APIs
+                  <code> API_MATERIAL_DOCUMENT_SRV</code>, <code>API_PHYSICAL_INVENTORY_DOC_SRV</code> and (for supplier names) <code>API_BUSINESS_PARTNER</code>. Read access is enough.</li>
+                <li>Enter the API address, your plant, and the user. We test it before saving; the password never leaves our server.</li>
+                <li>Tell us which SAP material number is which material (one per line: <code>material number = CODE</code>).</li>
+              </ol>
+            )}
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="flex flex-col gap-1 sm:col-span-2"><span className="label">SAP API address</span>
                 <input id="sap-url" className="input" placeholder="https://my000000-api.s4hana.cloud.sap/sap/opu/odata/sap" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
@@ -184,17 +265,18 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
                 <input id="sap-plant" className="input" placeholder="1710" value={form.plant} onChange={(e) => setForm({ ...form, plant: e.target.value })} />
               </label>
               <label className="flex flex-col gap-1"><span className="label">Sign-in</span>
-                <select id="sap-auth" className="input" value={form.authType} onChange={(e) => setForm({ ...form, authType: e.target.value as "user" | "apikey", secret: "" })}>
+                <select id="sap-auth" className="input" value={form.authType} onChange={(e) => setForm({ ...form, authType: e.target.value as SapAuth, secret: "" })}>
+                  <option value="oauth">Sign in with SAP (OAuth)</option>
                   <option value="user">Communication user</option>
                   <option value="apikey">API key (SAP API sandbox)</option>
                 </select>
               </label>
-              {form.authType === "user" ? (
-                <label className="flex flex-col gap-1"><span className="label">User</span>
+              {form.authType !== "apikey" ? (
+                <label className="flex flex-col gap-1"><span className="label">{form.authType === "oauth" ? "OAuth client ID" : "User"}</span>
                   <input id="sap-user" className="input" autoComplete="off" value={form.user} onChange={(e) => setForm({ ...form, user: e.target.value })} />
                 </label>
               ) : null}
-              <label className="flex flex-col gap-1"><span className="label">{form.authType === "user" ? "Password" : "API key"}</span>
+              <label className="flex flex-col gap-1"><span className="label">{form.authType === "oauth" ? "OAuth client secret" : form.authType === "user" ? "Password" : "API key"}</span>
                 <input id="sap-secret" type="password" autoComplete="off" className="input"
                   placeholder={conn?.sap && conn.sap.authType === form.authType ? `Saved (${conn.sap.secretHint}); leave empty to keep` : ""}
                   value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
@@ -203,7 +285,7 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
             <label className="flex flex-col gap-1"><span className="label">SAP material numbers → material codes</span>
               <textarea id="sap-items" className="input min-h-40 font-mono text-xs" value={form.items} onChange={(e) => setForm({ ...form, items: e.target.value })} />
             </label>
-            <div><button className="btn" disabled={busy}>{busy ? "Testing…" : connected ? "Test and save again" : "Connect SAP"}</button></div>
+            <div><button id="sap-signin" className="btn" disabled={busy}>{form.authType === "oauth" ? (busy ? "Opening SAP…" : "Sign in with SAP") : busy ? "Testing…" : connected ? "Test and save again" : "Connect SAP"}</button></div>
           </>
         ) : choice === "tally" ? (
           <>
@@ -233,13 +315,58 @@ export default function DataSource({ onSource, onImported }: { onSource: (s: Sou
         {msg ? <p role="status" className={`text-sm ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.text}</p> : null}
       </form>
 
+      {connected && auto ? (
+        <div className="mt-5 flex flex-col gap-3 border-t border-line pt-4">
+          <h3 className="font-bold">Automatic monthly sync</h3>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-2">
+              <input id="auto-sync" type="checkbox" checked={auto.autoSync} onChange={(e) => saveAuto(e.target.checked, auto.syncDay)} />
+              Pull last month from {erpName} automatically on day
+            </label>
+            <select id="sync-day" aria-label="Day of the month" className="input" style={{ width: "4.5rem" }} value={auto.syncDay} disabled={!auto.autoSync} onChange={(e) => saveAuto(true, Number(e.target.value))}>
+              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+            <span>of each month.</span>
+          </div>
+          <p className="text-sm text-ink-2">
+            {auto.lastMonthImported ? `${auto.lastMonth} is imported.`
+              : !auto.autoSync ? `Automatic sync is off. Use Sync now below, or upload the files.`
+              : auto.nextRun ? `${auto.lastMonth}: automatic pull from ${erpName} on ${day(auto.nextRun)}.` : null}
+          </p>
+          {auto.runs.length ? (
+            <ul className="flex flex-col gap-2">
+              {auto.runs.map((r) => (
+                <li key={r.month} className="rounded-lg border border-line p-3 text-sm" style={{ borderLeft: `3px solid var(--${r.status === "waiting_files" ? "ok" : r.status === "no_data" ? "warn" : "bad"})` }}>
+                  <p>
+                    <b>{r.month}:</b>{" "}
+                    {r.status === "waiting_files" ? `pulled from ${erpName} on ${day(r.checked_at)}: ${r.detail}. Add lab certificates and gas-meter readings to finish.`
+                      : r.status === "no_data" ? `no production in ${erpName} yet (checked ${day(r.checked_at)}). We'll check again tomorrow.`
+                      : r.status === "unreachable" ? `${r.detail} (checked ${day(r.checked_at)}). We'll try again tomorrow.`
+                      : r.status === "auth_failed" ? `${r.detail} (${day(r.checked_at)}). Reconnect to resume.`
+                      : `${r.detail} (checked ${day(r.checked_at)}).`}
+                  </p>
+                  {r.late ? <p className="mt-1 text-bad">Automatic sync hasn&apos;t worked for {r.month}. Use Sync now, or upload the files instead.</p> : null}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {r.status === "waiting_files" ? <button type="button" className="btn" onClick={() => addFilesFor(r.month)}>Add files for {r.month}</button> : null}
+                    {r.status === "auth_failed" ? <button type="button" className="btn" onClick={reconnect}>Reconnect {erpName}</button> : null}
+                    {r.status !== "waiting_files" && r.status !== "auth_failed" ? <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => checkNow(r.month)}>{busy ? "Checking…" : `Check ${erpName} now`}</button> : null}
+                    {r.status !== "waiting_files" ? <button type="button" className="btn btn-ghost" onClick={onUploadInstead}>Upload files instead</button> : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
       {connected ? (
         <form onSubmit={sync} className="mt-5 flex flex-col gap-3 border-t border-line pt-4">
-          <h3 className="font-bold">Monthly sync from {erpName}</h3>
+          <h3 className="font-bold">Sync now from {erpName}</h3>
           <p className="text-sm text-ink-2">
-            After each month closes, sync it: goods receipts, stockyard counts and production come from {erpName}.
+            Pull a month right away and import it: goods receipts, stockyard counts and production come from {erpName}.
             Add the two files {erpName} doesn&apos;t hold: lab certificates and gas-meter daily totals (CSV or Excel).
-            {conn.lastSyncMonth ? ` Last synced: ${conn.lastSyncMonth}.` : ""}
+            {conn.lastSyncMonth ? ` Last synced: ${conn.lastSyncMonth}.` : ""}{" "}
+            <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={onUploadInstead}>Upload all five files instead</button>
           </p>
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1"><span className="label">Month</span>

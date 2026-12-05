@@ -23,6 +23,7 @@ export default function MillPage() {
   const [shipMsg, setShipMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [countryMsg, setCountryMsg] = useState<string | null>(null);
   const [source, setSource] = useState<"upload" | "odoo" | "tally" | "sap">("upload");
+  const [uploadInstead, setUploadInstead] = useState(false); // ERP connected, but the mill uploads this month's files itself
   const fileRef = useRef<HTMLInputElement>(null);
 
   const months = useMemo(() => state?.months ?? [], [state?.months]);
@@ -136,10 +137,13 @@ export default function MillPage() {
         ))}
       </div>
 
-      <DataSource onSource={setSource} onImported={(m) => { refresh(); setSelected(m); }} />
+      <DataSource onSource={setSource} onImported={(m) => { refresh(); setSelected(m); }} onUploadInstead={() => {
+        setUploadInstead(true);
+        setTimeout(() => document.getElementById("upload-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+      }} />
 
-      {source === "upload" ? (
-      <section className="card p-5">
+      {source === "upload" || uploadInstead ? (
+      <section id="upload-section" className="card p-5">
         <h2 className="font-display text-lg font-semibold">Import a month-end data pack</h2>
         <p className="mt-1 text-sm text-ink-2">
           Five exports (CSV or Excel): ERP goods receipts, stockyard survey, lab certificates, gas-meter daily totals, production log.

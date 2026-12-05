@@ -8,7 +8,7 @@
 //   production       mrp.production   (state = done, qty_produced, date_finished)
 //   by-product sold  stock.move.line  (picking_code = outgoing) for the tar product
 // Odoo has no weighbridge field: we read a custom field x_weighbridge_ticket on the receipt (added with Studio).
-import { addProduction, isProductionMaterial, monthRange, normUom, STOCKED, type ErpExtract, type ErpProductionDay } from "./common";
+import { addProduction, isProductionMaterial, monthRange, normUom, STOCKED, type ErpExtract, type ErpProductionDay, ErpError, ERP_TIMEOUT_MS } from "./common";
 
 export interface OdooConfig { url: string; apiKey: string; database?: string }
 type M2O = [number, string] | false;
@@ -23,9 +23,10 @@ async function searchRead(cfg: OdooConfig, model: string, domain: unknown[], fie
       ...(cfg.database ? { "X-Odoo-Database": cfg.database } : {}),
     },
     body: JSON.stringify({ domain, fields, context }),
-  }).catch(() => { throw new Error(`Cannot reach Odoo at ${cfg.url}`); });
-  if (res.status === 401) throw new Error("Odoo refused the API key (wrong, expired or revoked)");
-  if (res.status === 404) throw new Error(`No Odoo JSON-2 API at ${cfg.url} (Odoo 19 or later needed), or wrong database`);
+    signal: AbortSignal.timeout(ERP_TIMEOUT_MS),
+  }).catch(() => { throw new ErpError(`Cannot reach Odoo at ${cfg.url}`, "unreachable"); });
+  if (res.status === 401) throw new ErpError("Odoo refused the API key (wrong, expired or revoked)", "auth");
+  if (res.status === 404) throw new ErpError(`No Odoo JSON-2 API at ${cfg.url} (Odoo 19 or later needed), or wrong database`, "auth");
   if (!res.ok) throw new Error(`Odoo ${model}: HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`.trim());
   return (await res.json()) as Rec[];
 }
