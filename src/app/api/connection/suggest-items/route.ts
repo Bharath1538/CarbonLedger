@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db, log } from "@/lib/db";
 import { rateLimit } from "@/lib/rateLimit";
-import { ConnectionError, ConnectionInput, discoverItems } from "@/lib/connectors/connection";
+import { ConnectionError, ConnectionInput, discoverItems, discoverSavedSapItems } from "@/lib/connectors/connection";
 import { suggestItemCodes } from "@/lib/ai/mapItems";
 import { AiError } from "@/lib/ai/groq";
 
@@ -14,10 +14,13 @@ export async function POST(req: Request) {
   if (limited) return limited;
   const id = millId();
   if (!id) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
-  const parsed = ConnectionInput.safeParse(await req.json().catch(() => ({})));
-  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
+  const body = await req.json().catch(() => ({}));
+  // "Sign in with SAP" keeps its tokens on the server, so the suggestion reads the saved connection.
+  const viaSavedSap = body?.source === "sap" && body?.authType === "oauth";
+  const parsed = viaSavedSap ? null : ConnectionInput.safeParse(body);
+  if (parsed && !parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
   try {
-    const found = await discoverItems(id, parsed.data);
+    const found = viaSavedSap ? await discoverSavedSapItems(id) : await discoverItems(id, parsed!.data!);
     if (!found.items.length) {
       return NextResponse.json({ error: `${found.source} has no stock movements between ${found.from} and ${found.to}` }, { status: 422 });
     }

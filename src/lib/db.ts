@@ -48,10 +48,19 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   id INTEGER PRIMARY KEY, stripe_id TEXT UNIQUE NOT NULL, type TEXT NOT NULL,
   summary TEXT, received_at TEXT NOT NULL
 );
--- Where a mill's month-end data comes from (upload / odoo / tally). Config holds the API key: never sent to the browser.
+-- Where a mill's month-end data comes from (upload / odoo / tally / sap). config_json holds the credentials,
+-- encrypted (src/lib/secrets.ts): never sent to the browser.
 CREATE TABLE IF NOT EXISTS connections (
   mill_id INTEGER PRIMARY KEY, source TEXT NOT NULL, config_json TEXT NOT NULL DEFAULT '{}',
-  connected_at TEXT NOT NULL, last_sync_month TEXT, last_sync_at TEXT
+  connected_at TEXT NOT NULL, last_sync_month TEXT, last_sync_at TEXT,
+  auto_sync INTEGER NOT NULL DEFAULT 1, sync_day INTEGER NOT NULL DEFAULT 5,
+  needs_reconnect INTEGER NOT NULL DEFAULT 0, last_error TEXT
+);
+-- Automatic monthly pulls: the latest attempt per mill and month.
+-- status: waiting_files | no_data | unreachable | auth_failed | error
+CREATE TABLE IF NOT EXISTS sync_runs (
+  mill_id INTEGER NOT NULL, month TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0, checked_at TEXT NOT NULL, PRIMARY KEY (mill_id, month)
 );
 CREATE TABLE IF NOT EXISTS app_log (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, message TEXT NOT NULL
@@ -76,9 +85,15 @@ export function db(): Database.Database {
     } else {
       d.exec(SCHEMA);
     }
+    // Columns added to connections after it was first created (CREATE TABLE IF NOT EXISTS won't add them).
+    const cols = new Set((d.prepare("PRAGMA table_info(connections)").all() as { name: string }[]).map((c) => c.name));
+    for (const [c, def] of [["auto_sync", "INTEGER NOT NULL DEFAULT 1"], ["sync_day", "INTEGER NOT NULL DEFAULT 5"],
+      ["needs_reconnect", "INTEGER NOT NULL DEFAULT 0"], ["last_error", "TEXT"]]) {
+      if (!cols.has(c)) d.exec(`ALTER TABLE connections ADD COLUMN ${c} ${def}`);
+    }
     // Added later: who wrote the note on a decision ("mill", or "ai" / "ai_edited" for AI drafts the mill approved).
-    const cols = d.prepare("PRAGMA table_info(resolutions)").all() as { name: string }[];
-    if (!cols.some((c) => c.name === "note_source")) d.exec("ALTER TABLE resolutions ADD COLUMN note_source TEXT NOT NULL DEFAULT 'mill'");
+    const resCols = d.prepare("PRAGMA table_info(resolutions)").all() as { name: string }[];
+    if (!resCols.some((c) => c.name === "note_source")) d.exec("ALTER TABLE resolutions ADD COLUMN note_source TEXT NOT NULL DEFAULT 'mill'");
     globalForDb.__clDb = d;
   }
   return globalForDb.__clDb;

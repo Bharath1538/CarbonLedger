@@ -9,7 +9,7 @@
 //   production       Manufacturing Journal vouchers (Stock Journal in manufacturing mode): items produced
 //   by-product sold  Delivery Note vouchers for the tar item
 // Tally identifies items by name, so the mill maps its stock item names to our material codes once.
-import { addProduction, ItemCollector, monthRange, normUom, STOCKED, type ErpExtract, type ErpItem, type ErpProductionDay } from "./common";
+import { addProduction, ItemCollector, monthRange, normUom, STOCKED, type ErpExtract, type ErpItem, type ErpProductionDay, ErpError, ERP_TIMEOUT_MS } from "./common";
 
 export interface TallyConfig {
   url: string; // e.g. http://localhost:9000
@@ -77,13 +77,32 @@ export function qtyUnit(s: string): { qty: number; uom: string } {
   return m ? { qty: Number(m[1].replace(/,/g, "")), uom: m[2].trim() } : { qty: NaN, uom: "" };
 }
 
-async function fetchVouchers(cfg: Pick<TallyConfig, "url" | "company">, from: string, to: string): Promise<string> {
-  const res = await fetch(cfg.url, { method: "POST", headers: { "Content-Type": "text/xml" }, body: buildRequest(cfg, from, to) })
-    .catch(() => { throw new Error(`Cannot reach Tally at ${cfg.url}. Is TallyPrime open with the HTTP server (port 9000) enabled?`); });
+async function post(cfg: Pick<TallyConfig, "url">, body: string): Promise<string> {
+  const res = await fetch(cfg.url, { method: "POST", headers: { "Content-Type": "text/xml" }, body, signal: AbortSignal.timeout(ERP_TIMEOUT_MS) })
+    .catch(() => { throw new ErpError(`Cannot reach Tally at ${cfg.url}. Is TallyPrime open with the HTTP server (port 9000) enabled?`, "unreachable"); });
   if (!res.ok) throw new Error(`Tally: HTTP ${res.status}`);
-  const xml = await res.text();
+  return res.text();
+}
+
+const COMPANIES = `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>CarbonLedgerCompanies</ID></HEADER>
+<BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES><TDL><TDLMESSAGE>
+<COLLECTION NAME="CarbonLedgerCompanies" ISMODIFY="No"><TYPE>Company</TYPE><FETCH>Name</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>`;
+
+/** Companies open in TallyPrime. Asked first because real TallyPrime stops answering (for minutes) when a
+ *  request names a company that isn't open; the list itself answers at once. */
+export async function openCompanies(cfg: Pick<TallyConfig, "url">): Promise<string[]> {
+  return [...(await post(cfg, COMPANIES)).matchAll(/<COMPANY NAME="([^"]*)"/g)].map((m) => unesc(m[1]));
+}
+
+/** Vouchers of the open company between two dates (both the monthly sync and item discovery use this). */
+async function fetchVouchers(cfg: Pick<TallyConfig, "url" | "company">, from: string, to: string): Promise<string> {
+  const open = await openCompanies(cfg);
+  if (!open.includes(cfg.company)) {
+    throw new ErpError(`Company "${cfg.company}" is not open in TallyPrime${open.length ? ` (open: ${open.map((c) => `"${c}"`).join(", ")})` : " (no company is open)"}. Open it in TallyPrime, or correct the name.`, "auth");
+  }
+  const xml = await post(cfg, buildRequest(cfg, from, to));
   const err = val(xml, "LINEERROR");
-  if (err) throw new Error(`Tally: ${err}`);
+  if (err) throw new ErpError(`Tally: ${err}`, /SVCurrentCompany/i.test(err) ? "auth" : "other"); // company not open in Tally = fix the connection
   return xml;
 }
 

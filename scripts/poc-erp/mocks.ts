@@ -139,6 +139,7 @@ export function startMockTally(month: string, port = 0) {
     const xml = await body(req);
     const tag = (t: string) => /<(\w+)>([^<]*)<\/\1>/.exec(xml.slice(xml.indexOf(`<${t}>`)))?.[2] ?? "";
     const out = (inner: string) => { res.writeHead(200, { "Content-Type": "text/xml; charset=utf-8" }); res.end(`<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER><BODY><DESC></DESC><DATA><COLLECTION>${inner}</COLLECTION></DATA></BODY></ENVELOPE>`); };
+    if (xml.includes("<TYPE>Company</TYPE>")) return out(`<COMPANY NAME="${x(TALLY_COMPANY)}"><NAME>${x(TALLY_COMPANY)}</NAME></COMPANY>`); // open companies
     if (tag("SVCURRENTCOMPANY").replace(/&amp;/g, "&") !== TALLY_COMPANY) return out(`<LINEERROR>Could not set 'SVCurrentCompany' to '${tag("SVCURRENTCOMPANY")}'</LINEERROR>`);
     const from = tag("SVFROMDATE"), to = tag("SVTODATE");
     const types = [...xml.replace(/&quot;/g, '"').matchAll(/\$VoucherTypeName = "([^"]+)"/g)].map((m) => m[1]);
@@ -151,6 +152,9 @@ export function startMockTally(month: string, port = 0) {
 export const SAP_USER = "CL_COMM_USER";
 export const SAP_PASSWORD = "demo-sap-password";
 export const SAP_PLANT = "1710";
+/** OAuth 2.0 client the mill's SAP admin registers for CarbonLedger ("Sign in with SAP"). */
+export const SAP_CLIENT_ID = "CARBONLEDGER";
+export const SAP_CLIENT_SECRET = "demo-client-secret";
 /** The mill's SAP material numbers (numeric, as in most S/4HANA systems), mapped once to our codes. */
 export const SAP_ITEMS = EXAMPLE_SAP_ITEMS;
 const SAP_NO = Object.fromEntries(Object.entries(SAP_ITEMS).map(([n, c]) => [c, n]));
@@ -216,11 +220,54 @@ export function startMockSap(month: string, port = 0) {
 
   const ms = (odata: string) => Number(/\((-?\d+)/.exec(odata)?.[1]);
   const lit = (s: string) => Date.parse(`${s}Z`);
-  const server = http.createServer((req, res) => {
+  // OAuth 2.0 like SAP's ABAP OAuth server (/sap/bc/sec/oauth2/authorize and /token).
+  const codes = new Map<string, string>(); // code -> redirect_uri
+  const refreshTokens = new Set<string>();
+  const accessTokens = new Map<string, number>(); // token -> expiry
+  const token = () => Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  const issue = () => {
+    const access = token(), refresh = token();
+    accessTokens.set(access, Date.now() + 3600_000); refreshTokens.add(refresh);
+    return { access_token: access, refresh_token: refresh, token_type: "Bearer", expires_in: 3600, scope: "API_MATERIAL_DOCUMENT_SRV_0001" };
+  };
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const loginPage = (q: URLSearchParams, error = "") => `<!doctype html><html><head><meta charset="utf-8"><title>SAP sign-in (simulated)</title>
+<style>body{font:15px system-ui;background:#f5f6f7;display:grid;place-items:center;min-height:100vh;margin:0}form{background:#fff;padding:28px 32px;border-radius:10px;box-shadow:0 2px 12px #0002;width:360px}
+h1{font-size:18px;margin:0 0 4px}p{color:#555;margin:6px 0 14px}label{display:block;margin:10px 0 4px;font-weight:600}input{width:100%;padding:8px;box-sizing:border-box}
+ul{color:#333;padding-left:18px}.row{display:flex;gap:10px;margin-top:18px}button{flex:1;padding:9px;border-radius:6px;border:1px solid #0a6ed1;font-weight:600}
+.allow{background:#0a6ed1;color:#fff}.deny{background:#fff;color:#0a6ed1}.err{color:#b00}</style></head><body>
+<form method="post" action="/sap/bc/sec/oauth2/authorize"><h1>SAP S/4HANA (simulated)</h1><p>Kaveri Steel Ltd [DEMO] · plant ${SAP_PLANT}</p>
+<p><b>CarbonLedger</b> asks for read access to:</p><ul>${(q.get("scope") ?? "").split(" ").map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+${error ? `<p class="err">${esc(error)}</p>` : ""}<label>User</label><input name="user" autocomplete="off"><label>Password</label><input name="password" type="password">
+${[...q].map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("")}
+<div class="row"><button class="deny" name="decision" value="deny">Deny</button><button class="allow" name="decision" value="allow">Allow</button></div></form></body></html>`;
+
+  const server = http.createServer(async (req, res) => {
     const out = (status: number, data: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
-    const basic = `Basic ${Buffer.from(`${SAP_USER}:${SAP_PASSWORD}`).toString("base64")}`;
-    if (req.headers.authorization !== basic) return out(401, { error: { message: { value: "Unauthorized" } } });
     const u = new URL(req.url ?? "/", "http://x");
+    if (u.pathname === "/sap/bc/sec/oauth2/authorize") {
+      const q = req.method === "POST" ? new URLSearchParams(await body(req)) : u.searchParams;
+      if (q.get("client_id") !== SAP_CLIENT_ID || q.get("response_type") !== "code" || !q.get("redirect_uri")) return out(400, { error: "invalid_request" });
+      const back = (p: Record<string, string>) => { res.writeHead(302, { Location: `${q.get("redirect_uri")}?${new URLSearchParams({ ...p, state: q.get("state") ?? "" })}` }); res.end(); };
+      if (req.method !== "POST") { res.writeHead(200, { "Content-Type": "text/html" }); return res.end(loginPage(q)); }
+      if (q.get("decision") === "deny") return back({ error: "access_denied" });
+      if (q.get("user") !== SAP_USER || q.get("password") !== SAP_PASSWORD) {
+        const keep = new URLSearchParams([...q].filter(([k]) => !["user", "password", "decision"].includes(k)));
+        res.writeHead(200, { "Content-Type": "text/html" }); return res.end(loginPage(keep, "Wrong user or password."));
+      }
+      const code = token(); codes.set(code, q.get("redirect_uri")!);
+      return back({ code });
+    }
+    if (u.pathname === "/sap/bc/sec/oauth2/token") {
+      if (req.headers.authorization !== `Basic ${Buffer.from(`${SAP_CLIENT_ID}:${SAP_CLIENT_SECRET}`).toString("base64")}`) return out(401, { error: "invalid_client" });
+      const f = new URLSearchParams(await body(req));
+      if (f.get("grant_type") === "authorization_code" && codes.get(f.get("code") ?? "") === f.get("redirect_uri")) { codes.delete(f.get("code")!); return out(200, issue()); }
+      if (f.get("grant_type") === "refresh_token" && refreshTokens.delete(f.get("refresh_token") ?? "")) return out(200, issue()); // rotates
+      return out(400, { error: "invalid_grant" });
+    }
+    const basic = `Basic ${Buffer.from(`${SAP_USER}:${SAP_PASSWORD}`).toString("base64")}`;
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+    if (req.headers.authorization !== basic && !(bearer && (accessTokens.get(bearer) ?? 0) > Date.now())) return out(401, { error: { message: { value: "Unauthorized" } } });
     const filter = u.searchParams.get("$filter") ?? "";
     const top = Number(u.searchParams.get("$top") ?? 1000), skip = Number(u.searchParams.get("$skip") ?? 0);
     const page = (rows: Rec[]) => out(200, { d: { results: rows.slice(skip, skip + top) } });
@@ -241,5 +288,6 @@ export function startMockSap(month: string, port = 0) {
     }
     out(404, { error: { message: { value: "Resource not found" } } });
   });
-  return listen(server, port);
+  // revokeAccess(): the mill's SAP admin withdraws the approval (all tokens stop working).
+  return listen(server, port).then((x) => ({ ...x, revokeAccess: () => { refreshTokens.clear(); accessTokens.clear(); } }));
 }
