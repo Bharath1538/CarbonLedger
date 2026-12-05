@@ -6,7 +6,7 @@
 // communication user (basic auth). SAP API sandbox (api.sap.com): an API key.
 // Movement types used: 101 + supplier = goods receipt, 101 + production order = production receipt,
 // 601 = delivery (coal tar sold). Cancelled postings (original and reversal) are dropped.
-import { addProduction, monthRange, normUom, STOCKED, type ErpExtract, type ErpProductionDay, ErpError, failureOf, ERP_TIMEOUT_MS } from "./common";
+import { addProduction, ItemCollector, monthRange, normUom, STOCKED, type ErpExtract, type ErpItem, type ErpProductionDay, ErpError, failureOf, ERP_TIMEOUT_MS } from "./common";
 
 export interface SapConfig {
   /** Up to .../sap/opu/odata/sap, e.g. https://my000000-api.s4hana.cloud.sap/sap/opu/odata/sap */
@@ -133,6 +133,51 @@ export function countedOn(counts: Row[], cfg: Pick<SapConfig, "plant" | "items">
     out.set(material, (out.get(material) ?? 0) + tonnes(Number(str(c.Quantity)), normUom(str(c.MaterialBaseUnit))));
   }
   return out;
+}
+
+/** Material number -> English description from the Product Master API (API_PRODUCT_SRV). Optional: empty if not exposed. */
+async function productDescriptions(cfg: SapConfig, materials: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < materials.length; i += 20) {
+    const ids = materials.slice(i, i + 20).map((m) => `Product eq '${m.replace(/'/g, "''")}'`).join(" or ");
+    const rows = await getAll(cfg, "API_PRODUCT_SRV/A_ProductDescription", { $filter: `(${ids}) and Language eq 'EN'`, $select: "Product,ProductDescription" })
+      .catch(() => [] as Row[]);
+    for (const r of rows) if (str(r.ProductDescription)) out.set(str(r.Product), str(r.ProductDescription));
+  }
+  return out;
+}
+
+function sapSeenIn(i: Row): string {
+  const mvt = str(i.GoodsMovementType);
+  if (mvt === "101" && str(i.ManufacturingOrder)) return "produced";
+  if (mvt === "101" && str(i.Supplier)) return "received from supplier";
+  if (mvt === "601") return "delivered to customer";
+  if (mvt === "261") return "consumed by production order";
+  return `movement type ${mvt}`;
+}
+
+/** Every material moved in the window (cancelled postings left out), with description, units and movement kinds. */
+export async function discoverSapItems(cfg: Omit<SapConfig, "items">, from: string, to: string): Promise<ErpItem[]> {
+  const full: SapConfig = { ...cfg, items: {} };
+  const docs = await getAll(full, "API_MATERIAL_DOCUMENT_SRV/A_MaterialDocumentHeader", {
+    $filter: `PostingDate ge ${odataDate(from)} and PostingDate le ${odataDate(to)}`,
+    $expand: "to_MaterialDocumentItem",
+  });
+  const items = new ItemCollector();
+  const text = new Map<string, string>();
+  for (const h of docs) {
+    for (const i of ((h.to_MaterialDocumentItem as { results?: Row[] } | undefined)?.results ?? [])) {
+      if (cfg.plant && str(i.Plant) !== cfg.plant) continue;
+      if (i.GoodsMovementIsCancelled === true || str(i.ReversedMaterialDocument)) continue;
+      const material = str(i.Material);
+      if (str(i.MaterialDocumentItemText) && !text.has(material)) text.set(material, str(i.MaterialDocumentItemText));
+      items.add(material, "", str(i.EntryUnitISOCode) || str(i.EntryUnit), sapSeenIn(i), str(i.Supplier) || str(i.Customer));
+    }
+  }
+  const list = items.list();
+  const names = await productDescriptions(full, list.map((i) => i.key));
+  for (const it of list) it.label = names.get(it.key) ?? text.get(it.key) ?? "(no description in SAP)";
+  return list;
 }
 
 export async function fetchSapMonth(cfg: SapConfig, month: string): Promise<ErpExtract> {

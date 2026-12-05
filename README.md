@@ -40,13 +40,19 @@ The only code path that creates a Stripe meter event is `POST /api/shipments/:id
 ## Stripe products used
 | Product | Use |
 |---|---|
-| **Billing Meter** `tonnes_verified` (sum) | One event per verified shipment |
-| **Metered, graduated tiered Price** | €0.60/t up to 5,000 t, then €0.40/t |
-| **Subscription** (`send_invoice`, net 30) | Bills the German importer monthly |
+| **Billing Meter** `tonnes_verified` (sum) | One event per verified shipment (platform fee basis) |
+| **Billing Meter** `cbam_savings_eur` (sum) | Euros of CBAM cost the importer avoided on that shipment: (default + mark-up − verified) × tonnes × certificate price |
+| **Metered, graduated tiered Price** (tonnes) | Platform fee: €0.60/t up to 5,000 t, then €0.40/t (the floor, billed even when there is no saving) |
+| **Metered, graduated tiered Price** (savings, `unit_amount_decimal`) | Success fee: 10% of the first €100,000 saved per month, 6% above |
+| **Subscription** (`send_invoice`, net 30) | Bills the German importer monthly, both prices on one invoice |
 | **Checkout** | €5,000 annual commitment paid by card |
-| **Billing Credit Grant** | Created from the Checkout payment in the webhook; drawn down by metered usage |
+| **Billing Credit Grant** | Created from the Checkout payment in the webhook; drawn down by both metered prices |
+| **Hosted invoice page** | Pays what the credit doesn't cover, by card |
+| **Payment Link** | €1,500 one-off readiness check for a new supplier mill (shareable, e.g. by email to procurement) |
 | **Invoice preview + credit balance summary** | Shows the importer what is due and what credit remains |
-| **Webhooks** | `checkout.session.completed` creates the credit grant; `invoice.paid` unlocks the CBAM report |
+| **Webhooks** | `checkout.session.completed` creates the credit grant (or records a Payment Link sale); `invoice.paid` unlocks the CBAM report |
+
+Why this pricing: the per-tonne fee alone was €0.60 on a ~€155–169 saving per tonne (about 0.4% of the value). The success fee ties our revenue to the saving we prove, the importer keeps about 88–93%, and it grows by itself as the mark-up rises (10% → 20% → 30% in 2026–2028). Verified at 1,000 t and €154,790 saved, Stripe bills €600 + €10,000 + €3,287.40 = €13,887.40.
 
 ## Run it locally
 Requirements: Node 20+, the [Stripe CLI](https://github.com/stripe/stripe-cli/releases/latest), a Stripe **sandbox** account.
@@ -125,6 +131,13 @@ The Mill screen asks first: **Upload files**, **Odoo**, **Tally** or **SAP S/4HA
 - Try it: `scripts/poc-erp/` has a real Odoo in Docker (`odoo/docker-compose.yml`, seeded by `odoo/seed.py`), a simulated Tally (`npx tsx scripts/poc-erp/serve-tally.ts 2026-08`), a loader for a real TallyPrime company (`npx tsx scripts/poc-erp/tally/load.ts 2026-08 --educational`; educational mode only accepts the 1st, 2nd and 31st, so vouchers are moved to those days), offline checks (`npx tsx scripts/poc-erp/check.ts`) and an end-to-end run to Stripe (`run.ts`). SAP: a simulated S/4HANA with the demo month (`npx tsx scripts/poc-erp/serve-sap.ts 2026-07`, same JSON as SAP's sandbox) and a check against SAP's real API sandbox (`SAP_SANDBOX_API_KEY=... npx tsx scripts/poc-erp/sap/sandbox-check.ts`, free key from api.sap.com).
 - Not yet: SAP Business One, a program at the mill for Tally when CarbonLedger is hosted outside the mill's network, "Sign in with SAP" (OAuth), email alerts, and limiting which addresses the server will call (needed before hosting for many mills).
 
+## AI assistance: the AI suggests, a person confirms, code does the maths
+All three use Groq (`openai/gpt-oss-120b`, strict JSON) through `src/lib/ai/groq.ts`, need `GROQ_API_KEY`, and never compute an emissions number or decide anything on their own.
+- **Lab certificate PDFs** (`src/lib/datapack/pdfcert.ts`): the AI copies the printed values; the dry→as-received conversion is done in code; the mill confirms every value.
+- **Item mapping for Tally / SAP** (`src/lib/ai/mapItems.ts`, `/api/connection/suggest-items`): reads the items the ERP actually used in the last six closed months (Tally vouchers; SAP material documents + `API_PRODUCT_SRV` descriptions) and suggests a material code per item. Code overrules the AI where the unit or movement doesn't fit (e.g. "NATGAS" for an item counted in tonnes, "HRC" for something never produced) and flags a product mapped twice. The mill reviews each line; nothing is saved until the connection is tested.
+- **Verifier notes on data issues** (`src/lib/ai/draftNote.ts`, `/api/datapacks/[month]/draft-note`): code works out the facts (the receipt, the loads or days behind an estimate, the substitute value, the legal basis); the AI only words the note. A guard rejects any draft containing a number that isn't in those facts. The mill edits or approves it, and the verifier sees that it was AI-drafted (`resolutions.note_source`).
+- Check: `node --env-file=.env.local --import tsx scripts/check-ai.ts` (offline checks always; live AI checks if the key is set).
+
 ## How the numbers are calculated
 - `src/lib/cbam.ts` holds every constant, with its source.
 - **Default value:** depends on the mill's country, set on the Mill screen. CN 7208, route BF/BOF: India **4.28**, China 3.187, Türkiye 2.428, South Korea 2.118, and 21 more in `DEFAULTS_7208` (EU default values, Reg. 2025/2621 as corrected by 2026/1740). Route (E) countries and sanctioned origins (Russia, Iran) are left out. The country locks once a shipment is verified.
@@ -150,6 +163,9 @@ The Mill screen asks first: **Upload files**, **Odoo**, **Tally** or **SAP S/4HA
 - Guidance No. 1 (roles, data flow, verification): https://taxation-customs.ec.europa.eu/system/files/2026-08/Guidance%20No.%201%20-%20Introduction%20to%20CBAM%20concepts.pdf
 - Guidance No. 2 (non-EU operators: monitoring plan, purchase records + stock, lab analyses): https://taxation-customs.ec.europa.eu/document/download/91e1056c-4524-4705-aaa7-e25c1439a87a_en?filename=Guidance%20No.%202%20-%20Quick%20guide%20for%20non-EU%20operators%20on%20CBAM%20implementation.pdf
 - Guidance No. 3 (calculation methods; §4.10.3 conservative data-gap filling): https://taxation-customs.ec.europa.eu/document/download/29b9eec7-1a4b-4eb6-ab85-96a0c9e35fd0_en?filename=Guidance%20No.%203%20-%20CBAM%20methods%20for%20the%20calculation%20of%20emissions%20embedded%20in%20goods.pdf
+- Implementing Regulation (EU) 2025/2547 (calculation methods; Annex II A.2(5): data gaps filled with conservative estimates; A.5: monitoring plan contents; B.4.1: purchases ± stock): https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202502547
+- Implementing Regulation (EU) 2025/2546 (verification principles: 5% materiality, site-visit rules, verification report contents): https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202502546
+- Delegated Regulation (EU) 2025/2551 (accreditation and verification; Annex II §2.3 what the operator gives the verifier, §2.9 tracing data to primary sources, §2.13 site visits): https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202502551
 - Guidance No. 5d (iron and steel: mass balance method): https://taxation-customs.ec.europa.eu/document/download/3eb64513-8255-4c71-875a-bd0a8c7ff772_en?filename=Guidance%20No.%205d%20-%20Sector-specific%20guidance%20document%20on%20iron%20and%20steel.pdf
 
 ## Project layout

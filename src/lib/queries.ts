@@ -1,8 +1,8 @@
-import { db } from "./db";
+import { db, getSetting } from "./db";
 import { verifierMillIds, type User } from "./auth";
 import {
   ruleFor, DEFAULTS_7208, CERT_PRICE_EUR, defaultWithMarkup, costPerTonneDefault, costPerTonneActual,
-  grossSavingPerTonne, serviceFeeEur,
+  grossSavingPerTonne, serviceFeeEur, successFeeEur,
 } from "./cbam";
 
 export interface MonthRow {
@@ -53,13 +53,15 @@ export function getState(user: User) {
       cost_default_eur: costPerTonneDefault(country, 2026) * s.tonnes,
       cost_actual_eur: s.status === "verified" ? costPerTonneActual(see, 2026) * s.tonnes : null,
       gross_saving_eur: s.status === "verified" ? grossSavingPerTonne(see, country, 2026) * s.tonnes : 0,
-      service_fee_eur: s.status === "verified" ? serviceFeeEur(s.tonnes) : 0,
+      platform_fee_eur: s.status === "verified" ? serviceFeeEur(s.tonnes) : 0,
+      success_fee_eur: s.status === "verified" ? successFeeEur(Math.round(grossSavingPerTonne(see, country, 2026) * s.tonnes)) : 0,
     };
-  });
+  }).map((s) => ({ ...s, service_fee_eur: s.platform_fee_eur + s.success_fee_eur }));
   const importer = user.role === "importer" ? d.prepare("SELECT * FROM importers WHERE id = ?").get(user.importer_id) as ImporterRow | undefined : undefined;
   const mill = user.role === "mill" ? d.prepare("SELECT * FROM mills WHERE id = ?").get(user.mill_id) as Record<string, unknown> | undefined : undefined;
   const country = String(mill?.country ?? (shipmentRows[0] ? mills.get(shipmentRows[0].mill_id)?.country : undefined) ?? "IN");
   const verifiedTonnes = shipments.filter((s) => s.status === "verified").reduce((n, s) => n + s.tonnes, 0);
+  const savedEur = shipments.reduce((n, s) => n + Math.round(s.gross_saving_eur), 0);
 
   return {
     user: { name: user.name, email: user.email, role: user.role },
@@ -72,9 +74,12 @@ export function getState(user: User) {
     importers: user.role === "mill" ? all<{ id: number; name: string; city: string; country: string }>("SELECT id, name, city, country FROM importers ORDER BY name") : [],
     totals: {
       verified_tonnes: verifiedTonnes,
-      service_fee_eur: serviceFeeEur(verifiedTonnes),
+      platform_fee_eur: serviceFeeEur(verifiedTonnes),
+      success_fee_eur: successFeeEur(savedEur),
+      service_fee_eur: serviceFeeEur(verifiedTonnes) + successFeeEur(savedEur),
       gross_saving_eur: shipments.reduce((n, s) => n + s.gross_saving_eur, 0),
     },
+    onboardingLinkUrl: getSetting("onboarding_link_url") ?? null,
     rule: {
       ...ruleFor(country),
       default_with_markup_2026: defaultWithMarkup(country, 2026),

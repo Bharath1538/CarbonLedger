@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { db, log, UPLOAD_DIR } from "../db";
 import { detectKind, parsePack, PackError, FILE_KINDS, type FileKind, type Pack } from "./parse";
-import { computeMonth, detectIssues, type MonthResult, type Resolution } from "./engine";
+import { computeMonth, detectIssues, type MonthResult, type NoteSource, type Resolution } from "./engine";
 import { excelToCsv, isExcel, parseCsv, toCsv } from "./csv";
 import { CERT_COLUMNS, type CertRow } from "./pdfcert";
 
@@ -68,7 +68,7 @@ export function packByMonth(millId: number, month: string): PackRow | undefined 
 }
 
 export function resolutionsFor(packId: number): Resolution[] {
-  return db().prepare("SELECT key, action, note, actor, at FROM resolutions WHERE pack_id = ? ORDER BY at").all(packId) as Resolution[];
+  return db().prepare("SELECT key, action, note, actor, at, note_source FROM resolutions WHERE pack_id = ? ORDER BY at").all(packId) as Resolution[];
 }
 
 export function computeForPack(packId: number): { pack: Pack; result: MonthResult } {
@@ -94,7 +94,7 @@ export function refreshMonth(packId: number): MonthResult {
 
 export class ResolveError extends Error {}
 
-export function resolveIssue(packId: number, key: string, action: string, actor: string, note: string) {
+export function resolveIssue(packId: number, key: string, action: string, actor: string, note: string, noteSource: NoteSource = "mill") {
   const { pack } = computeForPack(packId);
   const issue = detectIssues(pack).find((i) => i.key === key);
   if (!issue) throw new ResolveError("Unknown issue");
@@ -104,11 +104,13 @@ export function resolveIssue(packId: number, key: string, action: string, actor:
     "SELECT 1 FROM shipments s JOIN months m ON m.id = s.month_id WHERE m.pack_id = ? AND s.status = 'verified'",
   ).get(packId);
   if (locked) throw new ResolveError("This month has a verified shipment; its data is locked");
-  db().prepare(`INSERT INTO resolutions (pack_id, key, action, note, actor, at) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(pack_id, key) DO UPDATE SET action = excluded.action, note = excluded.note, actor = excluded.actor, at = excluded.at`)
-    .run(packId, key, action, note, actor, new Date().toISOString());
+  const source = note ? noteSource : "mill";
+  db().prepare(`INSERT INTO resolutions (pack_id, key, action, note, actor, at, note_source) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(pack_id, key) DO UPDATE SET action = excluded.action, note = excluded.note, actor = excluded.actor, at = excluded.at, note_source = excluded.note_source`)
+    .run(packId, key, action, note, actor, new Date().toISOString(), source);
   const result = refreshMonth(packId);
-  log(actor, `${pack.month} · ${issue.title} → ${chosen.label}${note ? ` · "${note}"` : ""}`);
+  const by = source === "ai" ? " (note drafted by AI, approved by the mill)" : source === "ai_edited" ? " (note drafted by AI, edited by the mill)" : "";
+  log(actor, `${pack.month} · ${issue.title} → ${chosen.label}${note ? ` · "${note}"${by}` : ""}`);
   return result;
 }
 

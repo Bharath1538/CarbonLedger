@@ -158,6 +158,14 @@ export const SAP_CLIENT_SECRET = "demo-client-secret";
 /** The mill's SAP material numbers (numeric, as in most S/4HANA systems), mapped once to our codes. */
 export const SAP_ITEMS = EXAMPLE_SAP_ITEMS;
 const SAP_NO = Object.fromEntries(Object.entries(SAP_ITEMS).map(([n, c]) => [c, n]));
+/** Material master descriptions (A_ProductDescription, max 40 characters, as a mill would key them). */
+const SAP_DESCRIPTIONS: Record<string, string> = {
+  "100000101": "COKING COAL HCC IMPORTED", "100000102": "PCI COAL LV", "100000103": "MET COKE 25-80MM PURCHASED",
+  "100000104": "LIMESTONE BF GRADE", "100000105": "DOLOMITE SMS GRADE", "100000106": "STEEL SCRAP HMS 1&2",
+  "100000107": "IRON ORE FINES FE 63%", "100000108": "NATURAL GAS PIPELINE",
+  "200000001": "HOT METAL", "200000002": "CRUDE STEEL SLAB", "200000003": "HR COIL 2.0-12MM", "200000004": "COAL TAR",
+  "300000017": "PAPER A4 80GSM",
+};
 
 export function startMockSap(month: string, port = 0) {
   const s = seed(month);
@@ -269,6 +277,10 @@ ${[...q].map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}
     }
     if (u.pathname.endsWith("/API_PHYSICAL_INVENTORY_DOC_SRV/A_PhysInventoryDocItem")) {
       return page(dates.length ? counts.filter((c) => dates.includes(ms(c.PhysicalInventoryLastCountDate as string))) : counts);
+    }
+    if (u.pathname.endsWith("/API_PRODUCT_SRV/A_ProductDescription")) {
+      const ids = [...filter.matchAll(/Product eq '([^']+)'/g)].map((m) => m[1]);
+      return page(Object.entries(SAP_DESCRIPTIONS).filter(([no]) => ids.includes(no)).map(([Product, ProductDescription]) => ({ Product, Language: "EN", ProductDescription })));
     }
     if (u.pathname.endsWith("/API_BUSINESS_PARTNER/A_Supplier")) {
       const ids = [...filter.matchAll(/Supplier eq '([^']+)'/g)].map((m) => m[1]);

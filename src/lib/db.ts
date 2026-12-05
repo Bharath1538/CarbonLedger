@@ -100,6 +100,9 @@ export function db(): Database.Database {
       ["needs_reconnect", "INTEGER NOT NULL DEFAULT 0"], ["last_error", "TEXT"]]) {
       if (!cols.has(c)) d.exec(`ALTER TABLE connections ADD COLUMN ${c} ${def}`);
     }
+    // Added later: who wrote the note on a decision ("mill", or "ai" / "ai_edited" for AI drafts the mill approved).
+    const resCols = d.prepare("PRAGMA table_info(resolutions)").all() as { name: string }[];
+    if (!resCols.some((c) => c.name === "note_source")) d.exec("ALTER TABLE resolutions ADD COLUMN note_source TEXT NOT NULL DEFAULT 'mill'");
     globalForDb.__clDb = d;
   }
   return globalForDb.__clDb;

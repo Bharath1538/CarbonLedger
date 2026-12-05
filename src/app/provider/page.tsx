@@ -10,13 +10,14 @@ export default function ProviderPage() {
   const { data, reload } = usePayments(state?.events.length);
   if (state && !state.ready) return <SetupNeeded />;
   const p = data && !data.error ? data.provider : null;
+  const s = data && !data.error ? data.streams : null;
   const sum = (rows: { amount: number; currency: string }[]) =>
     rows.length ? rows.map((b) => cur(b.amount, b.currency)).join(" + ") : "–";
 
   return (
     <div className="flex flex-col gap-6">
       <PageHead eyebrow="CarbonLedger · service provider view · live from Stripe" title="Have we been paid?">
-        Two different things: the <b>cash</b> the importer paid by card (the €5,000 commitment), and the <b>usage</b> we earned as verified tonnes draw that prepayment down.
+        Two different things: the <b>cash</b> the importer paid by card (the €5,000 commitment, onboarding, any invoice balance), and the <b>usage</b> we earned: a platform fee per verified tonne plus a share of the CBAM cost the importer saved.
       </PageHead>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -25,6 +26,34 @@ export default function ProviderPage() {
         <Stat label="Prepaid, not yet used" value={p ? cur(p.credit_remaining) : "…"} sub="credit the importer still holds" />
         <Stat label="Stripe balance" value={p ? sum(p.balance_pending) : "…"} sub={p ? `pending · available now: ${sum(p.balance_available)}` : ""} />
       </div>
+
+      <section className="card min-w-0 p-5">
+        <h2 className="font-display text-lg font-semibold">Revenue by payment level</h2>
+        <p className="mt-1 text-sm text-ink-2">Every level is a different Stripe product, all paid by the EU importer. Read live from Stripe.</p>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[560px] text-sm num">
+            <thead className="text-left">
+              <tr><th className="py-2">Level</th><th>Price</th><th>Stripe product</th><th className="text-right">So far</th></tr>
+            </thead>
+            <tbody>
+              {[
+                ["Annual commitment (prepaid)", "€5,000 a year, becomes credit", "Checkout + billing credit grant", s?.commitment],
+                ["Platform fee", "€0.60 per verified tonne, €0.40 above 5,000 t a month", "Meter: tonnes_verified", s?.platform_fee],
+                ["Success fee", "10% of CBAM saved up to €100,000 a month, 6% above", "Meter: cbam_savings_eur", s?.success_fee],
+                ["New supplier onboarding", `€1,500 one-off per mill${s ? ` · ${s.onboarding_count} sold` : ""}`, "Payment Link", s?.onboarding],
+              ].map(([name, price, product, amount]) => (
+                <tr key={name as string} className="border-t border-line">
+                  <td className="py-2 font-medium">{name}</td>
+                  <td className="text-ink-2">{price}</td>
+                  <td className="font-mono text-xs text-ink-2">{product}</td>
+                  <td className="text-right font-semibold">{typeof amount === "number" ? cur(amount) : "…"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-2 text-xs text-muted">Platform and success fees count once a billing period is closed (finalized invoices). Commitment credit pays those invoices first; the importer pays any rest by card on Stripe&apos;s invoice page.</p>
+      </section>
 
       <section className="card p-5">
         <h2 className="font-display text-lg font-semibold">How the money reaches us</h2>
@@ -53,7 +82,7 @@ export default function ProviderPage() {
 
       <section className="card min-w-0 p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="font-display text-lg font-semibold">Payments and invoices from Rheinstahl Handel</h2>
+          <h2 className="font-display text-lg font-semibold">Payments and invoices from all importers</h2>
           <button className="btn btn-ghost" onClick={reload}>Refresh</button>
         </div>
         <PaymentsList data={data} showFees />

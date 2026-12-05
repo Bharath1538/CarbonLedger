@@ -12,8 +12,11 @@ export const EU_COUNTRIES: Record<string, string> = {
 
 export interface ImporterDetails { name: string; email: string; line1: string; city: string; postalCode: string; country: string }
 
-export async function createImporterInStripe(d: ImporterDetails, priceId = getSetting("price_id")) {
-  if (!priceId) throw new Error("Stripe price not set up yet: run npm run setup");
+/** Prices on every importer subscription: per-tonne platform fee and the share of CBAM savings (success fee). */
+const subscriptionPrices = () => [getSetting("price_id"), getSetting("savings_price_id")];
+
+export async function createImporterInStripe(d: ImporterDetails, prices: (string | undefined)[] = subscriptionPrices()) {
+  if (prices.some((p) => !p)) throw new Error("Stripe prices not set up yet: run npm run setup");
   const s = stripe();
   // Stripe India export rules: customer name + address outside India + service description.
   const customer = await s.customers.create({
@@ -22,7 +25,7 @@ export async function createImporterInStripe(d: ImporterDetails, priceId = getSe
     metadata: { app: "carbonledger" },
   });
   const sub = await s.subscriptions.create({
-    customer: customer.id, items: [{ price: priceId }], collection_method: "send_invoice", days_until_due: 30,
+    customer: customer.id, items: prices.map((price) => ({ price: price! })), collection_method: "send_invoice", days_until_due: 30,
     description: "CBAM emissions data service (export of services)", metadata: { app: "carbonledger" },
   });
   return { customerId: customer.id, subscriptionId: sub.id };

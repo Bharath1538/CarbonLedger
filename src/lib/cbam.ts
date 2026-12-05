@@ -105,5 +105,25 @@ export function serviceFeeEur(tonnes: number): number {
   return (t1 * PRICING.tier1Cents + t2 * PRICING.tier2Cents) / 100;
 }
 
+/**
+ * Success fee: a share of the CBAM cost the importer avoids because verified data replaced the default
+ * (+ mark-up). Billed per billing period through a second meter (whole euros saved), graduated:
+ * 10% of the first EUR 100,000 saved in the period, 6% above. No saving -> no success fee; the
+ * per-tonne platform fee above is the floor that pays for the work either way.
+ */
+export const SUCCESS_FEE = {
+  tierCapEur: 100_000,
+  tier1Pct: 10,
+  tier2Pct: 6,
+  onboardingCents: 150_000, // EUR 1,500 one-off: readiness check of a new supplier mill (Payment Link)
+};
+export function successFeeEur(savingsEur: number): number {
+  const s1 = Math.min(savingsEur, SUCCESS_FEE.tierCapEur);
+  const s2 = Math.max(0, savingsEur - SUCCESS_FEE.tierCapEur);
+  return (s1 * SUCCESS_FEE.tier1Pct + s2 * SUCCESS_FEE.tier2Pct) / 100;
+}
+/** Everything we bill for one period's verified tonnes and savings. */
+export const totalFeeEur = (tonnes: number, savingsEur: number) => serviceFeeEur(tonnes) + successFeeEur(savingsEur);
+
 export const eur = (n: number, digits = 0) =>
   "€" + n.toLocaleString("en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits });

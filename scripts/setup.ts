@@ -8,14 +8,17 @@
  * (two data issues, resolved) are imported from the synthetic generator. December is uploaded live.
  *
  * Stripe objects created (sandbox only):
- *   Billing Meter "tonnes_verified" (sum) -> metered, graduated tiered EUR price
- *   Customer (German importer, address outside India) -> subscription (send_invoice, net 30)
+ *   Billing Meter "tonnes_verified" (sum) -> metered, graduated tiered EUR price (platform fee per tonne)
+ *   Billing Meter "cbam_savings_eur" (sum) -> metered, graduated share of euros saved (success fee)
+ *   Payment Link: one-off readiness check for a new supplier mill
+ *   Customer (German importer, address outside India) -> subscription with both prices (send_invoice, net 30)
  */
 import fs from "node:fs";
+import Stripe from "stripe";
 import path from "node:path";
 import { db, DATA_DIR, UPLOAD_DIR, getSetting, setSetting, log } from "../src/lib/db";
-import { stripe, METER_EVENT_NAME } from "../src/lib/stripe";
-import { PRICING } from "../src/lib/cbam";
+import { stripe, METER_EVENT_NAME, SAVINGS_METER_EVENT_NAME } from "../src/lib/stripe";
+import { PRICING, SUCCESS_FEE } from "../src/lib/cbam";
 import { generatePack, type Scenario } from "../src/lib/datapack/generate";
 import { importPack, resolveIssue } from "../src/lib/datapack/store";
 import { createImporterInStripe } from "../src/lib/importerBilling";
@@ -24,15 +27,16 @@ import bcrypt from "bcryptjs";
 
 const RESET = process.argv.includes("--reset");
 const PRICE_LOOKUP_KEY = "cbam_verified_tonnes_eur_v1";
+const SAVINGS_PRICE_LOOKUP_KEY = "cbam_savings_share_eur_v1";
 
-async function ensureMeter(): Promise<string> {
+async function ensureMeter(eventName = METER_EVENT_NAME, displayName = "Verified tonnes"): Promise<string> {
   const s = stripe();
   const existing = await s.billing.meters.list({ status: "active", limit: 100 });
-  const found = existing.data.find((m) => m.event_name === METER_EVENT_NAME);
+  const found = existing.data.find((m) => m.event_name === eventName);
   if (found) return found.id;
   const meter = await s.billing.meters.create({
-    display_name: "Verified tonnes",
-    event_name: METER_EVENT_NAME,
+    display_name: displayName,
+    event_name: eventName,
     default_aggregation: { formula: "sum" },
     customer_mapping: { type: "by_id", event_payload_key: "stripe_customer_id" },
     value_settings: { event_payload_key: "value" },
@@ -62,6 +66,59 @@ async function ensurePrice(meterId: string): Promise<string> {
     ],
   });
   return price.id;
+}
+
+/** Success fee: graduated share of euros saved (meter value = whole euros), e.g. 10 cents per euro = 10%. */
+async function ensureSavingsPrice(meterId: string): Promise<string> {
+  const s = stripe();
+  const existing = await s.prices.list({ lookup_keys: [SAVINGS_PRICE_LOOKUP_KEY], active: true, limit: 1 });
+  if (existing.data[0]) return existing.data[0].id;
+  const product = await s.products.create({
+    name: "CBAM savings share (success fee)",
+    description: "Share of the CBAM cost avoided on verified shipments: verified actual emissions instead of the EU default + mark-up. Export of services.",
+  });
+  const price = await s.prices.create({
+    product: product.id,
+    currency: PRICING.currency,
+    lookup_key: SAVINGS_PRICE_LOOKUP_KEY,
+    nickname: `${SUCCESS_FEE.tier1Pct}% of savings up to €${SUCCESS_FEE.tierCapEur.toLocaleString("en-GB")}, ${SUCCESS_FEE.tier2Pct}% above`,
+    recurring: { interval: "month", usage_type: "metered", meter: meterId },
+    billing_scheme: "tiered",
+    tiers_mode: "graduated",
+    tiers: [
+      { up_to: SUCCESS_FEE.tierCapEur, unit_amount_decimal: Stripe.Decimal.from(SUCCESS_FEE.tier1Pct) },
+      { up_to: "inf", unit_amount_decimal: Stripe.Decimal.from(SUCCESS_FEE.tier2Pct) },
+    ],
+  });
+  return price.id;
+}
+
+/** One-off fee to onboard another supplier mill, sold as a shareable Stripe Payment Link. */
+async function ensureOnboardingLink(): Promise<{ id: string; url: string }> {
+  const s = stripe();
+  const appUrl = process.env.APP_URL ?? "http://localhost:3000";
+  const product = await s.products.create({
+    name: "New supplier mill: CBAM readiness check",
+    description: "One-off: connect a new non-EU supplier mill, check its first month-end data pack against EU rules, and prepare it for an accredited verifier. Export of services.",
+  });
+  const price = await s.prices.create({ product: product.id, currency: PRICING.currency, unit_amount: SUCCESS_FEE.onboardingCents });
+  const link = await s.paymentLinks.create({
+    line_items: [{ price: price.id, quantity: 1 }],
+    billing_address_collection: "required",
+    metadata: { purpose: "onboarding", app: "carbonledger" },
+    payment_intent_data: { description: "CBAM readiness check for a new supplier mill (export of services)", metadata: { purpose: "onboarding" } },
+    after_completion: { type: "redirect", redirect: { url: `${appUrl}/importer?onboarding=success` } },
+  });
+  return { id: link.id, url: link.url };
+}
+
+/** Existing subscriptions (set up before the success fee existed) get the savings price added. */
+async function ensureSubscriptionHasPrice(subscriptionId: string, priceId: string) {
+  const s = stripe();
+  const items = await s.subscriptionItems.list({ subscription: subscriptionId, limit: 20 });
+  if (items.data.some((i) => i.price.id === priceId)) return false;
+  await s.subscriptionItems.create({ subscription: subscriptionId, price: priceId });
+  return true;
 }
 
 
@@ -168,16 +225,31 @@ async function main() {
   const priceId = getSetting("price_id") ?? (await ensurePrice(meterId));
   setSetting("price_id", priceId);
   console.log("Meter:", meterId, "\nPrice:", priceId);
+  const savingsMeterId = getSetting("savings_meter_id") ?? (await ensureMeter(SAVINGS_METER_EVENT_NAME, "CBAM savings (EUR)"));
+  setSetting("savings_meter_id", savingsMeterId);
+  const savingsPriceId = getSetting("savings_price_id") ?? (await ensureSavingsPrice(savingsMeterId));
+  setSetting("savings_price_id", savingsPriceId);
+  console.log("Savings meter:", savingsMeterId, "\nSavings price:", savingsPriceId);
+  if (!getSetting("onboarding_link_url")) {
+    const link = await ensureOnboardingLink();
+    setSetting("onboarding_link_id", link.id);
+    setSetting("onboarding_link_url", link.url);
+  }
+  console.log("Onboarding Payment Link:", getSetting("onboarding_link_url"));
 
-  const hasImporter = db().prepare("SELECT COUNT(*) n FROM importers").get() as { n: number };
-  if (!hasImporter.n) {
+  const existingImporters = db().prepare("SELECT subscription_id FROM importers WHERE subscription_id IS NOT NULL").all() as { subscription_id: string }[];
+  if (!existingImporters.length) {
+    const prices = [priceId, savingsPriceId];
     const importer = await createImporterInStripe({ name: "Rheinstahl Handel GmbH (demo)", email: "accounts@rheinstahl-handel.example",
-      line1: "Am Sandtorkai 1", city: "Hamburg", postalCode: "20457", country: "DE" }, priceId);
+      line1: "Am Sandtorkai 1", city: "Hamburg", postalCode: "20457", country: "DE" }, prices);
     const importer2 = await createImporterInStripe({ name: "Lombardia Acciai S.p.A. (demo)", email: "accounts@lombardia-acciai.example",
-      line1: "Via Ripamonti 1", city: "Milan", postalCode: "20141", country: "IT" }, priceId);
+      line1: "Via Ripamonti 1", city: "Milan", postalCode: "20141", country: "IT" }, prices);
     console.log("Customers:", importer.customerId, importer2.customerId);
     seedDemoUsers(seedDemoData(importer, importer2));
   } else {
+    for (const imp of existingImporters) {
+      if (await ensureSubscriptionHasPrice(imp.subscription_id, savingsPriceId)) console.log("Added the success-fee price to subscription", imp.subscription_id);
+    }
     console.log("Demo data already present (use --reset to start fresh).");
   }
   console.log("Done. Start the app with: npm run dev");

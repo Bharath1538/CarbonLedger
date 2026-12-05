@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useState } from "react";
-import type { Issue, MaterialLine, MonthResult, Resolution, TraceRow } from "@/lib/datapack/engine";
+import type { Issue, MaterialLine, MonthResult, NoteSource, Resolution, TraceRow } from "@/lib/datapack/engine";
 import { postJson } from "./useAppState";
 import { shortHash, t } from "./ui";
 
@@ -41,11 +41,34 @@ const ROW_STATUS: Record<TraceRow["status"], [string, string]> = {
   missing: ["var(--bad-bg)", "var(--bad)"],
 };
 
-function IssueCard({ issue, mode, onResolve, busy }: { issue: Issue; mode: "mill" | "verifier"; onResolve: (i: Issue, action: string, note: string) => void; busy: boolean }) {
+const NOTE_BY: Record<NoteSource, string> = { mill: "", ai: "note drafted by AI, approved by the mill", ai_edited: "note drafted by AI, edited by the mill" };
+
+function IssueCard({ issue, month, mode, onResolve, busy }: { issue: Issue; month: string; mode: "mill" | "verifier"; onResolve: (i: Issue, action: string, note: string, source: NoteSource) => void; busy: boolean }) {
   const [note, setNote] = useState("");
+  const [draft, setDraft] = useState<{ text: string; action: string } | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [draftErr, setDraftErr] = useState<string | null>(null);
   const r = issue.resolution;
   const chosen = r ? issue.actions.find((a) => a.id === r.action) : undefined;
   const tone = r ? "var(--ok)" : issue.severity === "blocking" ? "var(--bad)" : "var(--warn)";
+  const primary = issue.actions[0];
+  const draftFor = issue.actions.find((a) => a.id === draft?.action);
+
+  async function draftNote() {
+    setDrafting(true); setDraftErr(null);
+    try {
+      const res = await postJson(`/api/datapacks/${month}/draft-note`, { key: issue.key, action: primary.id });
+      setNote(res.note);
+      setDraft({ text: res.note, action: primary.id });
+    } catch (e) {
+      setDraftErr((e as Error).message);
+    } finally {
+      setDrafting(false);
+    }
+  }
+  // Who wrote the note: the mill, or an AI draft the mill approved as is / edited.
+  const sourceFor = (action: string): NoteSource =>
+    !draft || !note.trim() ? "mill" : note.trim() === draft.text.trim() && action === draft.action ? "ai" : "ai_edited";
   return (
     <li className="rounded-lg border border-line bg-surface p-3" style={{ borderLeft: `3px solid ${tone}` }}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -58,15 +81,38 @@ function IssueCard({ issue, mode, onResolve, busy }: { issue: Issue; mode: "mill
         <p className="mt-2 rounded-md bg-chip px-2.5 py-1.5 text-xs text-ink-2">
           <b className="text-ink">{chosen?.label}</b> ({chosen?.detail}) · decided by {r.actor} {when(r.at)}
           {r.note ? <> · &ldquo;{r.note}&rdquo;</> : null}
+          {r.note && r.note_source && r.note_source !== "mill" ? (
+            <span className="badge ml-1.5 align-middle" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>AI</span>
+          ) : null}
+          {r.note && r.note_source && r.note_source !== "mill" ? <span className="text-muted"> {NOTE_BY[r.note_source]}</span> : null}
         </p>
       ) : mode === "mill" && issue.actions.length ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {issue.actions.map((a) => (
-            <button key={a.id} className={a === issue.actions[0] ? "btn" : "btn btn-ghost"} disabled={busy} title={a.detail} onClick={() => onResolve(issue, a.id, note)}>
-              {a.label}
+        <div className="mt-2 flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {issue.actions.map((a) => (
+              <button key={a.id} className={a === primary ? "btn" : "btn btn-ghost"} disabled={busy || drafting} title={a.detail} onClick={() => onResolve(issue, a.id, note, sourceFor(a.id))}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-start gap-2">
+            <textarea id={`note-${issue.key}`} rows={draft ? 3 : 1} maxLength={300} className="input min-w-[220px] flex-1 resize-y"
+              placeholder="Note for the verifier (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            <button type="button" className="btn btn-ghost" disabled={busy || drafting} onClick={draftNote}
+              title={`Draft a note for "${primary.label}" from this month's data. You check and edit it before it is recorded.`}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M8 1.5 9.3 5.7 13.5 7 9.3 8.3 8 12.5 6.7 8.3 2.5 7l4.2-1.3L8 1.5ZM13 11.5l.5 1.5 1.5.5-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5.5-1.5Z" />
+              </svg>
+              {drafting ? "Drafting…" : draft ? "Draft again" : "Draft note with AI"}
             </button>
-          ))}
-          <input id={`note-${issue.key}`} className="input min-w-[200px] flex-1" placeholder="Note for the verifier (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+          {draft ? (
+            <p className="text-xs text-ink-2">
+              <span className="badge mr-1 align-middle" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>AI draft</span>
+              Written for <b>{draftFor?.label}</b> from this month&apos;s data; every number was checked against it. Read it, edit if needed, then record your decision. The verifier will see that it was AI-drafted.
+            </p>
+          ) : null}
+          {draftErr ? <p className="text-xs text-bad">{draftErr}</p> : null}
         </div>
       ) : mode === "mill" && issue.severity === "blocking" ? (
         <p className="mt-2 text-xs text-bad">Can&apos;t be fixed here. Upload a corrected export.</p>
@@ -139,10 +185,10 @@ export default function MonthDetail({ month, mode, version, onChanged, millId }:
   }, [month, millId]);
   useEffect(() => { load(); }, [load, version]);
 
-  async function resolve(issue: Issue, action: string, note: string) {
+  async function resolve(issue: Issue, action: string, note: string, noteSource: NoteSource) {
     setBusy(true); setErr(null);
     try {
-      await postJson(`/api/datapacks/${month}/resolve`, { key: issue.key, action, note });
+      await postJson(`/api/datapacks/${month}/resolve`, { key: issue.key, action, note, noteSource });
       await load();
       onChanged?.();
     } catch (e) {
@@ -214,7 +260,7 @@ export default function MonthDetail({ month, mode, version, onChanged, millId }:
         </h3>
         {err ? <p className="mt-2 text-sm text-bad">{err}</p> : null}
         {issues.length === 0 ? <p className="mt-2 text-sm text-ok">No issues found in the exports.</p> : (
-          <ul className="mt-3 flex flex-col gap-2">{issues.map((i) => <IssueCard key={i.key} issue={i} mode={mode} onResolve={resolve} busy={busy} />)}</ul>
+          <ul className="mt-3 flex flex-col gap-2">{issues.map((i) => <IssueCard key={i.key} issue={i} month={month} mode={mode} onResolve={resolve} busy={busy} />)}</ul>
         )}
         <div className="mt-4">
           <span className="label">Cross-checks</span>
