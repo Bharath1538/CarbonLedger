@@ -63,8 +63,8 @@ export function importPack(millId: number, incoming: IncomingFile[], actor = "mi
   return { packId, month: pack.month, result };
 }
 
-export function packByMonth(month: string): PackRow | undefined {
-  return db().prepare("SELECT * FROM datapacks WHERE month = ? ORDER BY id LIMIT 1").get(month) as PackRow | undefined;
+export function packByMonth(millId: number, month: string): PackRow | undefined {
+  return db().prepare("SELECT * FROM datapacks WHERE mill_id = ? AND month = ?").get(millId, month) as PackRow | undefined;
 }
 
 export function resolutionsFor(packId: number): Resolution[] {
@@ -118,7 +118,8 @@ export function filesFor(packId: number): FileRow[] {
   return db().prepare("SELECT id, pack_id, kind, filename, sha256, rows, uploaded_at FROM pack_files WHERE pack_id = ? ORDER BY id").all(packId) as FileRow[];
 }
 
-export function storedFile(id: number): { filename: string; path: string } | undefined {
-  const row = db().prepare("SELECT filename, stored_as FROM pack_files WHERE id = ?").get(id) as { filename: string; stored_as: string } | undefined;
-  return row ? { filename: row.filename, path: path.join(UPLOAD_DIR, path.basename(row.stored_as)) } : undefined;
+export function storedFile(id: number): { filename: string; path: string; millId: number } | undefined {
+  const row = db().prepare("SELECT f.filename, f.stored_as, p.mill_id FROM pack_files f JOIN datapacks p ON p.id = f.pack_id WHERE f.id = ?").get(id) as
+    { filename: string; stored_as: string; mill_id: number } | undefined;
+  return row ? { filename: row.filename, path: path.join(UPLOAD_DIR, path.basename(row.stored_as)), millId: row.mill_id } : undefined;
 }

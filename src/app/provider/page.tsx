@@ -82,7 +82,7 @@ export default function ProviderPage() {
 
       <section className="card min-w-0 p-5">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="font-display text-lg font-semibold">Payments and invoices from Rheinstahl Handel</h2>
+          <h2 className="font-display text-lg font-semibold">Payments and invoices from all importers</h2>
           <button className="btn btn-ghost" onClick={reload}>Refresh</button>
         </div>
         <PaymentsList data={data} showFees />

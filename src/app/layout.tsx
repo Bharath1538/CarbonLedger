@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import Shell from "@/components/Shell";
+import Shell, { type ShellUser } from "@/components/Shell";
+import { THEME_SCRIPT } from "@/components/ThemeToggle";
+import { currentUser } from "@/lib/auth";
+import { db } from "@/lib/db";
 
 export const metadata: Metadata = {
   title: "CarbonLedger",
@@ -8,10 +11,15 @@ export const metadata: Metadata = {
 };
 
 // Fonts load from Google Fonts at runtime (no build-time download), with system fallbacks.
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const u = await currentUser();
+  const org = u?.mill_id ? (db().prepare("SELECT name FROM mills WHERE id = ?").get(u.mill_id) as { name: string } | undefined)?.name
+    : u?.importer_id ? (db().prepare("SELECT name FROM importers WHERE id = ?").get(u.importer_id) as { name: string } | undefined)?.name : undefined;
+  const user: ShellUser | null = u ? { name: u.name, email: u.email, role: u.role, org: org ?? null } : null;
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         {/* eslint-disable-next-line @next/next/no-page-custom-font */}
@@ -21,7 +29,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         />
       </head>
       <body className="font-sans antialiased">
-        <Shell>{children}</Shell>
+        <Shell user={user}>{children}</Shell>
       </body>
     </html>
   );

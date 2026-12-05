@@ -62,6 +62,15 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   mill_id INTEGER NOT NULL, month TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
   attempts INTEGER NOT NULL DEFAULT 0, checked_at TEXT NOT NULL, PRIMARY KEY (mill_id, month)
 );
+-- People who log in. role: mill | verifier | importer | admin. A mill or importer user belongs to one company.
+-- Passwords are bcrypt hashes (bcryptjs); sessions store only a SHA-256 of the cookie token.
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, name TEXT NOT NULL,
+  role TEXT NOT NULL, mill_id INTEGER, importer_id INTEGER, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL);
+-- Which mills each verifier reviews.
+CREATE TABLE IF NOT EXISTS verifier_mills (user_id INTEGER NOT NULL, mill_id INTEGER NOT NULL, PRIMARY KEY (user_id, mill_id));
 CREATE TABLE IF NOT EXISTS app_log (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, message TEXT NOT NULL
 );

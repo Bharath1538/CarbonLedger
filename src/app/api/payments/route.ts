@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { rateLimit } from "@/lib/rateLimit";
 import type Stripe from "stripe";
@@ -8,26 +9,34 @@ import type { ImporterRow } from "@/lib/queries";
 export const dynamic = "force-dynamic";
 
 /**
- * Money view for both sides, straight from Stripe (not from our own database):
- * - importer: card payments with receipts, and invoices with their paid status + PDF
- * - provider (CarbonLedger): Stripe fees, net received, account balance, credit consumed
+ * Money view, straight from Stripe (not from our own database):
+ * - importer: its own card payments with receipts, and invoices with their paid status + PDF
+ * - admin (CarbonLedger): all importers, plus Stripe fees, net received and the account balance
  */
 export async function GET(req: Request) {
+  const user = await requireRole("importer", "admin");
+  if (user instanceof NextResponse) return user;
   const limited = rateLimit(req, "payments");
   if (limited) return limited;
-  const importer = db().prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
-  if (!importer) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const importers = (user.role === "admin"
+    ? db().prepare("SELECT * FROM importers WHERE stripe_customer_id IS NOT NULL").all()
+    : db().prepare("SELECT * FROM importers WHERE id = ?").all(user.importer_id)) as ImporterRow[];
+  if (!importers.length) return NextResponse.json({ payments: [], invoices: [], provider: null });
   const s = stripe();
   try {
-    const [charges, invoices, balance, credit] = await Promise.all([
-      s.charges.list({ customer: importer.stripe_customer_id, limit: 10, expand: ["data.balance_transaction"] }),
-      s.invoices.list({ customer: importer.stripe_customer_id, limit: 10 }),
-      s.balance.retrieve(),
+    const perImporter = await Promise.all(importers.map((imp) => Promise.all([
+      s.charges.list({ customer: imp.stripe_customer_id, limit: 10, expand: ["data.balance_transaction"] }),
+      s.invoices.list({ customer: imp.stripe_customer_id, limit: 10 }),
       s.billing.creditBalanceSummaries.retrieve({
-        customer: importer.stripe_customer_id,
+        customer: imp.stripe_customer_id,
         filter: { type: "applicability_scope", applicability_scope: { price_type: "metered" } },
       }),
-    ]);
+    ])));
+    const charges = { data: perImporter.flatMap(([c]) => c.data).sort((a, b) => b.created - a.created) };
+    const invoices = { data: perImporter.flatMap(([, i]) => i.data).sort((a, b) => b.created - a.created) };
+    const credit = { balances: perImporter.flatMap(([, , c]) => c.balances) };
+    const admin = user.role === "admin";
+    const balance = admin ? await s.balance.retrieve() : null;
 
     const payments = charges.data.map((c) => {
       const bt = c.balance_transaction as Stripe.BalanceTransaction | null;
@@ -41,10 +50,11 @@ export async function GET(req: Request) {
         paid: c.paid,
         card: c.payment_method_details?.card ? `${c.payment_method_details.card.brand} •••• ${c.payment_method_details.card.last4}` : null,
         receipt_url: c.receipt_url,
-        fee: bt?.fee ?? null,
-        net: bt?.net ?? null,
-        settlement_currency: bt?.currency ?? null,
-        available_on: bt?.available_on ?? null,
+        // Stripe's fee and what CarbonLedger nets are ours to know, not the importer's.
+        fee: admin ? bt?.fee ?? null : null,
+        net: admin ? bt?.net ?? null : null,
+        settlement_currency: admin ? bt?.currency ?? null : null,
+        available_on: admin ? bt?.available_on ?? null : null,
       };
     });
 
@@ -81,11 +91,11 @@ export async function GET(req: Request) {
       payments,
       invoices: invoiceRows,
       provider: {
-        cash_collected: cashCollected, // card money received from the importer (EUR cents)
+        cash_collected: cashCollected, // card money received from the importer(s) (EUR cents)
         usage_billed: usageBilled, // verified tonnes invoiced and settled (EUR cents)
         credit_remaining: creditAvailable, // prepaid but not yet used (EUR cents)
-        balance_available: balance.available.map((b) => ({ amount: b.amount, currency: b.currency })),
-        balance_pending: balance.pending.map((b) => ({ amount: b.amount, currency: b.currency })),
+        balance_available: balance?.available.map((b) => ({ amount: b.amount, currency: b.currency })) ?? [],
+        balance_pending: balance?.pending.map((b) => ({ amount: b.amount, currency: b.currency })) ?? [],
       },
       streams: {
         commitment: commitmentCash, // Checkout: prepaid annual commitment (becomes a credit grant)

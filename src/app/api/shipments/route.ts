@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db, log } from "@/lib/db";
@@ -7,20 +8,23 @@ const ShipmentSchema = z.object({
   code: z.string().trim().min(2).max(20),
   month: z.string().regex(/^\d{4}-\d{2}$/),
   tonnes: z.coerce.number().positive("Tonnes must be more than 0"),
+  importerId: z.coerce.number().int().positive("Choose the importer"),
 });
 
 // Mill submits a shipment for verification; its emissions per tonne come from that month's mass balance.
 export async function POST(req: Request) {
+  const user = await requireRole("mill");
+  if (user instanceof NextResponse) return user;
   const parsed = ShipmentSchema.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
   }
-  const { code, month, tonnes } = parsed.data;
+  const { code, month, tonnes, importerId } = parsed.data;
   const d = db();
-  const m = d.prepare("SELECT * FROM months WHERE month = ?").get(month) as MonthRow | undefined;
+  const m = d.prepare("SELECT * FROM months WHERE mill_id = ? AND month = ?").get(user.mill_id, month) as MonthRow | undefined;
   if (!m) return NextResponse.json({ error: `No data pack imported for ${month}` }, { status: 404 });
-  const importer = d.prepare("SELECT id FROM importers ORDER BY id LIMIT 1").get() as { id: number } | undefined;
-  if (!importer) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const importer = d.prepare("SELECT id FROM importers WHERE id = ?").get(importerId) as { id: number } | undefined;
+  if (!importer) return NextResponse.json({ error: "Choose the importer" }, { status: 400 });
   if (d.prepare("SELECT 1 FROM shipments WHERE code = ?").get(code)) {
     return NextResponse.json({ error: `Shipment ${code} already exists` }, { status: 409 });
   }
@@ -33,6 +37,6 @@ export async function POST(req: Request) {
   d.prepare(
     "INSERT INTO shipments (code, mill_id, importer_id, month_id, cn_code, tonnes, status, see) VALUES (?, ?, ?, ?, '7208', ?, 'submitted', ?)",
   ).run(code, m.mill_id, importer.id, m.id, tonnes, m.see);
-  log("mill", `Submitted ${code}: ${tonnes.toLocaleString("en-GB")} t of ${month} coil for verification`);
+  log(user.name, `Submitted ${code}: ${tonnes.toLocaleString("en-GB")} t of ${month} coil for verification`);
   return NextResponse.json({ ok: true });
 }

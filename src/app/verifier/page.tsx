@@ -56,6 +56,7 @@ export default function VerifierPage() {
                 style={{ borderColor: q.id === selected ? "var(--accent)" : "var(--line)", background: "var(--surface)" }}
               >
                 <span className="font-mono font-medium">{q.code}</span>
+                <span className="text-xs text-muted">{q.mill_name}</span>
                 <span className="text-ink-2 num">{t(q.tonnes)} t · {q.month}</span>
                 <span className="text-xs" style={{ color: q.month_ready ? "var(--ok)" : "var(--bad)" }}>{q.month_ready ? "Data ready" : "Data not ready"}</span>
               </button>
@@ -84,7 +85,7 @@ export default function VerifierPage() {
             {!s.month_ready ? <p className="mt-2 text-sm text-bad">Approval blocked: {s.month} has open blocking issues (see below).</p> : null}
             {msg ? <p className={`mt-2 text-sm ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.text}</p> : null}
           </section>
-          <MonthDetail month={s.month} mode="verifier" version={month.updated_at} />
+          <MonthDetail month={s.month} mode="verifier" version={month.updated_at} millId={s.mill_id} />
         </>
       ) : msg ? <p className={`text-sm ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.text}</p> : null}
 

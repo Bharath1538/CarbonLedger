@@ -1,11 +1,13 @@
+import { millOf, requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
 import { ConnectionError, syncMonth } from "@/lib/connectors/connection";
 
 // Monthly sync: pull the month from the connected ERP, add the lab + gas-meter files, import.
 export async function POST(req: Request) {
-  const mill = db().prepare("SELECT id FROM mills ORDER BY id LIMIT 1").get() as { id: number } | undefined;
-  if (!mill) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const user = await requireRole("mill");
+  if (user instanceof NextResponse) return user;
+  const mill = millOf(user);
+  if (!mill) return NextResponse.json({ error: "No mill on this account" }, { status: 400 });
   const form = await req.formData();
   const month = String(form.get("month") ?? "");
   const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);

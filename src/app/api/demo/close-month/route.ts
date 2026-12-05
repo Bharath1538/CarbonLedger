@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { db, log } from "@/lib/db";
@@ -8,8 +9,10 @@ import type { ImporterRow } from "@/lib/queries";
 // Plan A: reset the billing cycle anchor, which invoices usage accrued so far, then finalize.
 // If this behaves differently in the sandbox, fall back to the invoice preview on screen.
 export async function POST() {
-  const importer = db().prepare("SELECT * FROM importers ORDER BY id LIMIT 1").get() as ImporterRow | undefined;
-  if (!importer) return NextResponse.json({ error: "Run npm run setup first" }, { status: 400 });
+  const user = await requireRole("importer");
+  if (user instanceof NextResponse) return user;
+  const importer = db().prepare("SELECT * FROM importers WHERE id = ?").get(user.importer_id) as ImporterRow | undefined;
+  if (!importer) return NextResponse.json({ error: "No importer on this account" }, { status: 400 });
   const s = stripe();
   try {
     const sub = await s.subscriptions.update(importer.subscription_id, {

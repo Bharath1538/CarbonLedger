@@ -5,6 +5,7 @@ export const LIMITS_PER_MINUTE = {
   uploads: 10, // CSV / Excel data packs, sample pack
   pdf: 5, // PDF lab certificates (each one is a paid Groq call); route arrives with the PDF import PR
   payments: 30, // Stripe checkout, reconcile, payments and invoice views
+  auth: 10, // registration attempts (each importer registration creates a Stripe customer)
   ai: 10, // AI suggestions (item codes, issue notes): each one is a Groq call
 };
 export type Bucket = keyof typeof LIMITS_PER_MINUTE;
